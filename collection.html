@@ -241,6 +241,7 @@
 <script src="https://www.gstatic.com/firebasejs/9.22.0/firebase-auth-compat.js"></script>
 <script src="https://www.gstatic.com/firebasejs/9.22.0/firebase-firestore-compat.js"></script>
 <script src="firebase-config.js?v=3.1"></script>
+<script src="stanford2-students.js?v=1"></script>
 <script src="layout.js?v=2.7"></script>
 <script src="/pwa.js?v=8"></script>
 <script>
@@ -1232,6 +1233,13 @@
     }
   }
 
+  // أسماء كل طلاب Stanford 2 (من stanford2-students.js) — بتتضاف للاقتراحات لمدرسة Stanford 2 فقط
+  function withStanford2Names(arr){
+    const isS2 = schoolId === 'stanford2';
+    if (!isS2 || !Array.isArray(window.STANFORD2_STUDENT_NAMES)) return arr;
+    return [...new Set([...arr, ...window.STANFORD2_STUDENT_NAMES])].sort((a,b)=>a.localeCompare(b,'ar'));
+  }
+
   async function loadStudentSuggestions(){
     // ── Cache في sessionStorage — مش بنعمل query كل ما حد يفتح الصفحة ──
     const NAMES_KEY = `student_names_${schoolId}`;
@@ -1243,7 +1251,7 @@
         const obj = JSON.parse(raw);
         if (Date.now() - obj.ts < NAMES_TTL) {
           document.getElementById('studentSuggestions').innerHTML =
-            obj.names.map(n => `<option value="${escapeHtml(n)}">`).join('');
+            withStanford2Names(obj.names).map(n => `<option value="${escapeHtml(n)}">`).join('');
           return; // ✅ صفر reads
         }
       }
@@ -1258,7 +1266,7 @@
       // احفظ في cache
       sessionStorage.setItem(NAMES_KEY, JSON.stringify({ names: namesArr, ts: Date.now() }));
       document.getElementById('studentSuggestions').innerHTML =
-        namesArr.map(n => `<option value="${escapeHtml(n)}">`).join('');
+        withStanford2Names(namesArr).map(n => `<option value="${escapeHtml(n)}">`).join('');
     } catch(e) {
       console.error('loadStudentSuggestions', e);
     }
