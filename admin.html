@@ -367,7 +367,7 @@
     ws.mergeCells(`A1:${String.fromCharCode(75)}1`); // K = col 11
     const r1 = ws.getRow(1);
     r1.height = 32;
-    r1.getCell(1).value = `كشف مقارنة المدارس — السنة الدراسية 2026/2027`;
+    r1.getCell(1).value = `كشف مقارنة المدارس — السنة الدراسية ${ACADEMIC_YEAR}`;
     r1.getCell(1).style = S(C_TTL, true, 16, 'C00000');
 
     // Period row
@@ -500,7 +500,7 @@
     // ----------------------------- ورقة DAILY -----------------------------
     const wsDaily = wb.addWorksheet('DAILY', { views: [{ rightToLeft: true }] });
     wsDaily.columns = [{width:5},{width:22},{width:12},{width:14},{width:10},{width:10},{width:12},{width:10},{width:12},{width:10},{width:14},{width:12},{width:14},{width:18}];
-    const r1 = wsDaily.addRow(['اليوم', 'السبت', `ايراد ${school?.name || ''} - السنة الدراسية 2026/2027`]);
+    const r1 = wsDaily.addRow(['اليوم', 'السبت', `ايراد ${school?.name || ''} - السنة الدراسية ${ACADEMIC_YEAR}`]);
     wsDaily.mergeCells('C1:N1');
     applyStyle(r1, HDR_BG, true, 14, 'FFFFFF');
     r1.height = 28;

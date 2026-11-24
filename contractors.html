@@ -3049,7 +3049,7 @@ async function exportPurchasesExcel() {
   ws.mergeCells('A1:I1');
   const r1 = ws.getRow(1); r1.height = 33.95;
   const t1 = r1.getCell(1);
-  t1.value     = `سجل المشتريات — ${school?.name||''} — 2026/2027`;
+  t1.value     = `سجل المشتريات — ${school?.name||''} — ${ACADEMIC_YEAR}`;
   t1.font      = { name:'Arial', bold:true, size:12, color:{ argb:'FFC00000' } };
   t1.fill      = { type:'pattern', pattern:'solid', fgColor:{ argb:'FFDDD9C4' } };
   t1.alignment = centerWrap;
@@ -3176,7 +3176,7 @@ async function exportContractsExcel() {
   ws.mergeCells('A1:N1');
   const r1 = ws.getRow(1); r1.height = 34;
   const t1 = r1.getCell(1);
-  t1.value = `سجل العقود والأعمال — ${school?.name||''} — 2026/2027`;
+  t1.value = `سجل العقود والأعمال — ${school?.name||''} — ${ACADEMIC_YEAR}`;
   t1.font      = { name:'Arial', bold:true, size:16, color:{ argb:'FFC00000' } };
   t1.fill      = { type:'pattern', pattern:'solid', fgColor:{ argb:'FFDDD9C4' } };
   t1.alignment = centerWrap;

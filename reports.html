@@ -23,6 +23,8 @@
       .summary-box .big-num { font-size: 1.55rem; }
       .export-btn-group { width: 100%; }
       .export-btn-group .btn { flex: 1 1 calc(50% - 0.35rem); justify-content: center; }
+      /* اسم الطالب ميتقصش بـ "..." على الموبايل */
+      .data-table td.col-name { white-space: normal !important; max-width: none !important; min-width: 140px; overflow: visible; }
     }
   </style>
 </head>
@@ -314,7 +316,7 @@
         tr.innerHTML = `
           <td class="text-muted text-sm">${i+1}</td>
           <td>${d.date}</td>
-          <td class="col-daily"><strong>${d.studentName}</strong></td>
+          <td class="col-daily col-name"><strong>${d.studentName}</strong></td>
           <td><span class="badge badge-primary">${d.stageName || d.stage}</span></td>
           <td>${d.grade}</td>
           <td>${displayItem}</td>
@@ -409,6 +411,21 @@
     }
 
     return out;
+  }
+
+  // يوسّع عمود الأسامي (B) حسب أطول اسم ويلف النص لو طويل — علشان الأسامي متتقصش في الإكسل
+  function fitNameColumn(ws, col = 2, minW = 28, maxW = 60) {
+    const names = (currentData || []).map(d => String(d.studentName || ''));
+    const longest = names.reduce((m, n) => Math.max(m, n.length), 0);
+    const w = Math.max(minW, Math.min(longest * 1.15 + 4, maxW));
+    ws.getColumn(col).width = w;
+    const nameSet = new Set(names);
+    ws.eachRow(row => {
+      const cell = row.getCell(col);
+      if (cell.isMerged || typeof cell.value !== 'string' || !nameSet.has(cell.value)) return;
+      cell.alignment = { ...(cell.alignment || {}), wrapText: true };
+      if (cell.value.length * 1.15 > w && (row.height || 0) < 34) row.height = 34;
+    });
   }
 
   async function exportCustomNamesSheet() {
@@ -549,6 +566,7 @@
     numFmt(tr.getCell(6));
 
     ws.views = [{ state:'frozen', rightToLeft:true, xSplit:0, ySplit:4, activeCell:'A5' }];
+    fitNameColumn(ws);
 
     const buf = await wb.xlsx.writeBuffer();
     const blob = new Blob([buf], { type:'application/octet-stream' });
@@ -1152,6 +1170,8 @@
     }
 
     const periodName = periodLabels[currentPeriod];
+    const dailySheet = wb.getWorksheet('يومي');
+    if (dailySheet) fitNameColumn(dailySheet);
     const buffer = await wb.xlsx.writeBuffer();
     const blob = new Blob([buffer], { type:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
     const url = URL.createObjectURL(blob);
@@ -1450,11 +1470,24 @@
 
     let allTx = [];
     let allDebts = [];
+    let enrolled = [];             // طلاب مسجلين في شئون الطلاب (بيظهروا حتى لو مدفعوش)
+    const stageHintByName = {};    // مرحلة الطالب من معاملاته (أي سنة) — لحل الصفوف المكررة بين المراحل
     try {
-      const [txSnap, debtSnap] = await Promise.all([
+      const [txSnap, debtSnap, affairsSnap] = await Promise.all([
         db.collection('transactions').where('schoolId','==',schoolId).get(),
-        db.collection('debts').where('schoolId','==',schoolId).get()
+        db.collection('debts').where('schoolId','==',schoolId).get(),
+        db.collection('studentAffairs').where('schoolId','==',schoolId).get().catch(e => {
+          console.warn('studentAffairs load failed:', e);
+          return null;
+        })
       ]);
+      if (affairsSnap) {
+        affairsSnap.forEach(doc => {
+          const d = doc.data();
+          if (d.status === 'deleted' || !String(d.studentName || '').trim()) return;
+          enrolled.push({ id: doc.id, ...d });
+        });
+      }
 
       // تحويل التاريخ لصيغة YYYY-MM-DD مهما كان متخزن (نص بصيغة تانية أو Timestamp)
       const toIsoDate = (v) => {
@@ -1477,8 +1510,15 @@
       });
       debtSnap.forEach(doc => allDebts.push({ id: doc.id, ...doc.data() }));
 
+      // آخر مرحلة معروفة لكل اسم+صف من المعاملات (القديمة الأول وبعدين الحالية علشان الأحدث يكسب)
+      older.concat(inYear).forEach(tx => {
+        if (tx.stage) stageHintByName[normalizeName(tx.studentName) + '|' + (tx.grade || '')] = { stage: tx.stage, stageName: tx.stageName || '' };
+      });
+
       // معاملات قبل بداية العام (أو بتاريخ مش مفهوم) لطلاب موجودين في الشيت — المستخدم يقرر يضيفها ولا لأ
+      // "موجودين في الشيت" = دفعوا السنة دي أو مسجلين في شئون الطلاب
       const inYearNames = new Set(inYear.map(tx => normalizeName(tx.studentName)));
+      enrolled.forEach(st => inYearNames.add(normalizeName(st.studentName)));
       const olderForThem = older.filter(tx => inYearNames.has(normalizeName(tx.studentName)));
       allTx = inYear;
       if (olderForThem.length > 0) {
@@ -1494,7 +1534,7 @@
       return;
     }
 
-    if (allTx.length === 0) {
+    if (allTx.length === 0 && enrolled.length === 0) {
       alert('لا توجد بيانات في هذا العام الدراسي');
       return;
     }
@@ -1546,6 +1586,38 @@
       studentMap[canonKey].grade     = tx.grade     || studentMap[canonKey].grade;
       studentMap[canonKey].payments.push(tx);
     });
+
+    // ── الطلاب المسجلين في شئون الطلاب ومدفعوش حاجة السنة دي: بيتضافوا بصف فاضي والمتبقي = المصروفات كاملة ──
+    // المرحلة: من معاملات الطالب لو ليه، وإلا من الصف لو الصف موجود في مرحلة واحدة بس.
+    // لو الصف موجود في أكتر من مرحلة (زي KG1 في كارديف) ومفيش معاملات، بيروح لتبويب غير المصنفين بدل ما نخمّن.
+    function resolveEnrolledStage(st) {
+      const hint = stageHintByName[normalizeName(st.studentName) + '|' + (st.grade || '')];
+      if (hint) return hint;
+      if (st.stage) return { stage: st.stage, stageName: st.stageName || '' };
+      const matches = Object.entries(getReportStages()).filter(([, def]) => (def.grades || []).includes(st.grade));
+      if (matches.length === 1) {
+        const [id, def] = matches[0];
+        return { stage: id, stageName: def.labelAr || def.label || id };
+      }
+      return { stage: '', stageName: '' };
+    }
+    let unpaidAdded = 0;
+    enrolled.forEach(st => {
+      const key = normalizeName(st.studentName);
+      if (studentMap[key]) return;
+      const { stage, stageName } = resolveEnrolledStage(st);
+      studentMap[key] = {
+        studentName: String(st.studentName).trim(),
+        stage, stageName,
+        grade: st.grade || '',
+        payments: [],
+        items: Object.fromEntries(ALL_ITEMS.map(it => [it, 0])),
+        installments: [],
+        unpaid: true,
+      };
+      unpaidAdded++;
+    });
+    if (unpaidAdded) console.info(`مراجعة الإيرادات: اتضاف ${unpaidAdded} طالب مسجل بدون مدفوعات`);
 
     const KNOWN_ITEMS_SET = new Set(ALL_ITEMS);
     const MAIN_ITEMS_SET  = new Set(['مصروفات دراسية','باص','يونيفورم','أبليكيشن','رحلات','امتحانات']);
@@ -1695,9 +1767,12 @@
     ];
 
     // ── الأعمدة الثابتة + البنود الديناميكية ──
+    // عرض عمود الاسم حسب أطول اسم فعلي (بدل 28 ثابت كانت بتقص الأسامي الطويلة)
+    const longestName = Object.values(studentMap).reduce((m, s) => Math.max(m, String(s.studentName || '').length), 0);
+    const NAME_COL_WIDTH = Math.max(28, Math.min(longestName * 1.15 + 4, 60));
     const FIXED_COLS = [
       { header: 'م',               key: 'idx',        width: 5  },
-      { header: 'اسم الطالب',      key: 'name',       width: 28 },
+      { header: 'اسم الطالب',      key: 'name',       width: NAME_COL_WIDTH },
       { header: 'الصف',            key: 'grade',      width: 12 },
       { header: 'مصروفات دراسية', key: 'fees',       width: 16 },
       { header: 'القسط الأول',     key: 'inst1',      width: 13 },
@@ -1752,7 +1827,7 @@
       ws.views = [{ state:'frozen', rightToLeft:true, xSplit:0, ySplit:4, activeCell:'A5' }];
       ws.columns = COL_DEFS.map(c => ({ width: c.width }));
 
-      const mainTitle = ws.addRow([`مراجعة إيرادات ${schoolName}  —  ${stageName}  —  العام الدراسي 2026/2027`]);
+      const mainTitle = ws.addRow([`مراجعة إيرادات ${schoolName}  —  ${stageName}  —  العام الدراسي ${ACADEMIC_YEAR}`]);
       ws.mergeCells(`A1:${LAST_COL_LETTER}1`);
       applyCell(mainTitle.getCell(1), {
         fill: hFill(PRI),
@@ -1763,7 +1838,9 @@
       mainTitle.height = 36;
 
       const stagePaid = students.reduce((s, st) => s + st.totalPaid, 0);
-      const mainSub = ws.addRow([`تاريخ التصدير: ${new Date().toLocaleDateString('ar-EG')}          عدد الطلاب: ${students.length} طالب          إجمالي التحصيل: ${formatCurrency(stagePaid)}`]);
+      const unpaidCount = students.filter(st => st.unpaid).length;
+      const unpaidTxt = unpaidCount ? ` (منهم ${unpaidCount} بدون مدفوعات)` : '';
+      const mainSub = ws.addRow([`تاريخ التصدير: ${new Date().toLocaleDateString('ar-EG')}          عدد الطلاب: ${students.length} طالب${unpaidTxt}          إجمالي التحصيل: ${formatCurrency(stagePaid)}`]);
       ws.mergeCells(`A2:${LAST_COL_LETTER}2`);
       applyCell(mainSub.getCell(1), {
         fill: hFill(SEC),
@@ -1872,7 +1949,8 @@
         OTHER_ITEMS.forEach((it, ii) => { stageTotals.items[it] += rowVals[otherItemsStartIdx + ii]; });
 
         const dr = ws.addRow(rowVals);
-        dr.height = 20;
+        // لو الاسم أطول من العمود بيلف على سطرين، فنكبّر ارتفاع الصف
+        dr.height = String(stu.studentName || '').length * 1.15 > NAME_COL_WIDTH ? 34 : 20;
 
         dr.eachCell((cell, ci) => {
           const colKey = COL_DEFS[ci-1]?.key || '';
@@ -1901,7 +1979,7 @@
                     : BLK
               }
             },
-            alignment: isName ? rAlign() : cAlign(),
+            alignment: isName ? { ...rAlign(), wrapText: true } : cAlign(),
             border: thinBord(),
             numFmt: isNum && ci > 2 ? NUM_FMT : undefined,
           });
@@ -1939,10 +2017,10 @@
       ws.addRow([]);
       const summaryPct = stageTotals.fees > 0 ? Math.round(stageTotals.totalPaid / stageTotals.fees * 100) : 0;
       const summaryVals = Array(NUM_COLS).fill('');
-      summaryVals[0] = 'ملخص المرحلة:';
-      summaryVals[1] = `إجمالي التحصيل: ${formatCurrency(stageTotals.totalPaid)}`;
-      summaryVals[3] = `إجمالي المتبقي: ${formatCurrency(stageTotals.remaining)}`;
-      summaryVals[5] = `نسبة التحصيل: ${summaryPct}%`;
+      // القيم لازم تكون في أول خلية من كل جزء مدموج، وإلا الدمج بيمسحها
+      summaryVals[0] = `ملخص المرحلة:   إجمالي التحصيل: ${formatCurrency(stageTotals.totalPaid)}`;
+      summaryVals[Math.floor(NUM_COLS / 3)] = `إجمالي المتبقي: ${formatCurrency(stageTotals.remaining)}`;
+      summaryVals[Math.floor(NUM_COLS * 2 / 3)] = `نسبة التحصيل: ${summaryPct}%`;
       const summaryR = ws.addRow(summaryVals);
       // تقسيم صف الملخص لـ 3 أجزاء متساوية غير متداخلة
       const third1End = colLetter(Math.max(2, Math.floor(NUM_COLS / 3)));
@@ -1987,14 +2065,14 @@
           const gradeA = stageInfo.grades.indexOf(a.grade);
           const gradeB = stageInfo.grades.indexOf(b.grade);
           if (gradeA !== gradeB) return gradeA - gradeB;
-          return a.studentName.localeCompare(b.studentName, 'ar');
+          return String(a.studentName || '').localeCompare(String(b.studentName || ''), 'ar');
         });
       if (stageStudents.length === 0) return;
       addStage(stageInfo.stageName, stageStudents);
     });
 
     if (unknownStudents.length > 0) {
-      addStage('فايل', unknownStudents.sort((a,b) => a.studentName.localeCompare(b.studentName,'ar')));
+      addStage('فايل', unknownStudents.sort((a,b) => String(a.studentName || '').localeCompare(String(b.studentName || ''),'ar')));
     }
 
     if (stageResults.length === 0) {
@@ -2030,7 +2108,7 @@
       const totalPaidAll = stageResults.reduce((s, r) => s + r.totals.totalPaid, 0);
       const totalStudentsAll = stageResults.reduce((s, r) => s + r.count, 0);
 
-      const r1 = t.addRow([`إجمالي إيرادات ${schoolName}  —  العام الدراسي 2026/2027`]);
+      const r1 = t.addRow([`إجمالي إيرادات ${schoolName}  —  العام الدراسي ${ACADEMIC_YEAR}`]);
       t.mergeCells(`A1:${L}1`);
       applyCell(r1.getCell(1), {
         fill: hFill(PRI), font: { name:'Arial', bold:true, size:15, color:{ argb: WHT } },

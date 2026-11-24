@@ -561,7 +561,7 @@
         <img src="${school?.logo||''}" width="52" height="52" style="object-fit:contain;border-radius:8px" onerror="this.style.display='none'" />
         <div>
           <div class="school-name">${school?.name||'النظام'}</div>
-          <div class="report-info">تقرير المديونيات — السنة الدراسية 2026/2027</div>
+          <div class="report-info">تقرير المديونيات — السنة الدراسية ${ACADEMIC_YEAR}</div>
           <div class="report-info">تاريخ الطباعة: ${new Date().toLocaleDateString('ar-EG')} | بواسطة: ${session.email}</div>
         </div>
       </div>
@@ -608,7 +608,7 @@
     // Title
     ws.mergeCells('A1:I1');
     const r1 = ws.getRow(1); r1.height = 32;
-    r1.getCell(1).value = `تقرير المديونيات — ${school?.name||''} — السنة الدراسية 2026/2027`;
+    r1.getCell(1).value = `تقرير المديونيات — ${school?.name||''} — السنة الدراسية ${ACADEMIC_YEAR}`;
     r1.getCell(1).style = S(C_TTL, true, 15, 'C00000');
 
     // Info

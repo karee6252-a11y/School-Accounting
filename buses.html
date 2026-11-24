@@ -1312,7 +1312,7 @@
         .sum-item .val{font-size:16px;font-weight:900}
         @media print{@page{size:A4 landscape}body{padding:10px}}
       </style></head><body>
-      <h2>${school?.name || ''} — بيان بند الباصات — السنة الدراسية 2026/2027</h2>
+      <h2>${school?.name || ''} — بيان بند الباصات — السنة الدراسية ${ACADEMIC_YEAR}</h2>
       <div class="summary">
         <div class="sum-item"><div class="lbl">إجمالي التكلفة</div><div class="val">${formatCurrency(totalCost)}</div></div>
         <div class="sum-item"><div class="lbl">إجمالي الاشتراكات</div><div class="val">${formatCurrency(totalRev)}</div></div>
@@ -1366,7 +1366,7 @@
     // Title
     ws.mergeCells('A1:I1');
     const r1 = ws.getRow(1); r1.height = 32;
-    r1.getCell(1).value = `بند الباصات  —  ${school?.name||''}  —  السنة الدراسية 2026/2027`;
+    r1.getCell(1).value = `بند الباصات  —  ${school?.name||''}  —  السنة الدراسية ${ACADEMIC_YEAR}`;
     r1.getCell(1).style = hStyle('DDD9C4', 'C00000');
     r1.getCell(1).font  = { name:'Arial', bold:true, size:14, color:{argb:'FFC00000'} };
 
