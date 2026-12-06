@@ -240,7 +240,7 @@
 <script src="https://www.gstatic.com/firebasejs/9.22.0/firebase-app-compat.js"></script>
 <script src="https://www.gstatic.com/firebasejs/9.22.0/firebase-auth-compat.js"></script>
 <script src="https://www.gstatic.com/firebasejs/9.22.0/firebase-firestore-compat.js"></script>
-<script src="firebase-config.js?v=3.5"></script>
+<script src="firebase-config.js?v=3.6"></script>
 <script src="stanford2-students.js?v=1"></script>
 <script src="layout.js?v=2.7"></script>
 <script src="/pwa.js?v=8"></script>
@@ -495,7 +495,23 @@
     updateDiscountFields();
   }
 
+  // كارديف: الدفعة الذهبية مش متاحة للإعدادي
+  function syncGoldenTierForGrade() {
+    const stage = document.getElementById('stageSelect').value;
+    const grade = document.getElementById('gradeSelect').value;
+    const tierSel = document.getElementById('paymentTierSelect');
+    if (!tierSel) return;
+    const goldenOpt = tierSel.querySelector('option[value="golden"]');
+    const noGolden = isCardiff && stage === 'semi_international' && String(grade).startsWith('Prep');
+    if (goldenOpt) goldenOpt.disabled = noGolden;
+    if (noGolden && tierSel.value === 'golden') {
+      tierSel.value = 'normal';
+      showAlert('مفيش دفعة ذهبية للإعدادي — اتحولت لدفعة عادية');
+    }
+  }
+
   function onGradeChange() {
+    syncGoldenTierForGrade();
     const stage = document.getElementById('stageSelect').value;
     // لو Cardiff: أعد رسم الأقساط بالأسعار الجديدة للصف المختار
     if (isCardiff && stage) {
@@ -523,6 +539,7 @@
       tierGroup.classList.add('hidden');
       if (document.getElementById('paymentTierSelect')) document.getElementById('paymentTierSelect').value = '';
     }
+    syncGoldenTierForGrade();
     const indicator = document.getElementById('stageIndicator');
     if (stage && stageData) {
       indicator.style.display = 'inline-flex';
@@ -838,6 +855,7 @@
     const otherRevOnly = isOtherRevenueOnlySelection();
     if (!otherRevOnly && !stage) return showAlert('من فضلك اختر المرحلة');
     if (!otherRevOnly && isCardiff && stage === 'semi_international' && !document.getElementById('paymentTierSelect').value) return showAlert('من فضلك اختر نوع الدفعة');
+    if (!otherRevOnly && isCardiff && stage === 'semi_international' && document.getElementById('paymentTierSelect').value === 'golden' && String(grade).startsWith('Prep')) return showAlert('مفيش دفعة ذهبية للإعدادي — اختار دفعة عادية');
     if (!otherRevOnly && !grade) return showAlert('من فضلك اختر الصف');
     const allFree = Object.values(selectedItems).every(v => (v.price || 0) === 0);
     if (!allFree && (!amount||amount<=0)) return showAlert('من فضلك ادخل مبلغ صحيح');

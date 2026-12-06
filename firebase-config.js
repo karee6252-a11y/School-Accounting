@@ -485,14 +485,14 @@ const CARDIFF_STAGES = {
     },
     gradeFees: {
       normal: {
-        "KG":    { total: 46410, inst1: 20000, inst2: 26410 },
-        "Grade": { total: 46875, inst1: 20000, inst2: 26875 },
-        "Prep":  { total: 47890, inst1: 20000, inst2: 27890 }
+        "KG":    { total: 34410, inst1: 20000, inst2: 14410 },
+        "Grade": { total: 36875, inst1: 20000, inst2: 16875 },
+        "Prep":  { total: 37890, inst1: 20000, inst2: 17890 }
       },
       golden: {
-        "KG":    { total: 45800, inst1: 20000, inst2: 25800 },
-        "Grade": { total: 46100, inst1: 20000, inst2: 26100 },
-        "Prep":  { total: 46100, inst1: 20000, inst2: 26100 }   // سعر الإعدادي الذهبي مش محدد — مؤقتاً زي الابتدائي
+        "KG":    { total: 35800, inst1: 20000, inst2: 15800 },
+        "Grade": { total: 36100, inst1: 20000, inst2: 16100 }
+        // مفيش إعدادي في الدفعة الذهبية
       }
     },
     getGradeGroup: (grade) => {
