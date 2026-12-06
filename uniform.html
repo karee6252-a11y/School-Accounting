@@ -270,7 +270,7 @@
 <script src="https://www.gstatic.com/firebasejs/9.22.0/firebase-app-compat.js"></script>
 <script src="https://www.gstatic.com/firebasejs/9.22.0/firebase-auth-compat.js"></script>
 <script src="https://www.gstatic.com/firebasejs/9.22.0/firebase-firestore-compat.js"></script>
-<script src="firebase-config.js?v=3.3"></script>
+<script src="firebase-config.js?v=3.5"></script>
 <script src="layout.js?v=2.7"></script>
 <script src="/pwa.js?v=8"></script>
 <script src="https://cdn.jsdelivr.net/npm/exceljs@4.4.0/dist/exceljs.min.js"></script>
@@ -294,7 +294,7 @@
 
   function getStageData(stage) {
     if (isCardiff) return CARDIFF_STAGES[stage] || null;
-    if (isBristol && stage === 'secondary') return BRISTOL_EXTRA_STAGES.secondary;
+    if (isBristol) return BRISTOL_STAGES[stage] || null;
     return STAGES[stage] || null;
   }
 

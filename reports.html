@@ -99,7 +99,7 @@
 <script src="https://www.gstatic.com/firebasejs/9.22.0/firebase-app-compat.js"></script>
 <script src="https://www.gstatic.com/firebasejs/9.22.0/firebase-auth-compat.js"></script>
 <script src="https://www.gstatic.com/firebasejs/9.22.0/firebase-firestore-compat.js"></script>
-<script src="firebase-config.js?v=3.4"></script>
+<script src="firebase-config.js?v=3.5"></script>
 <script src="layout.js?v=2.7"></script>
 <script src="/pwa.js?v=8"></script>
 <script src="https://cdn.jsdelivr.net/npm/exceljs@4.4.0/dist/exceljs.min.js"></script>
@@ -2072,7 +2072,7 @@
     });
 
     if (unknownStudents.length > 0) {
-      addStage('فايل', unknownStudents.sort((a,b) => String(a.studentName || '').localeCompare(String(b.studentName || ''),'ar')));
+      addStage('طلاب بدون مرحلة', unknownStudents.sort((a,b) => String(a.studentName || '').localeCompare(String(b.studentName || ''),'ar')));
     }
 
     if (stageResults.length === 0) {

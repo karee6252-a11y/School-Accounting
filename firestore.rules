@@ -28,7 +28,7 @@ service cloud.firestore {
         (sid == 'bristol'   && email() in ['acc1.bristol@bristol-school.com',   'acc2.bristol@bristol-school.com', 'mohamed.galal@bristol-school.com']) ||
         (sid == 'cardiff'   && email() in ['acc1.cardiff@cardiff-school.com',   'acc2.cardiff@cardiff-school.com']) ||
         (sid == 'stanford1' && email() in ['acc1.stanford1@stanford-school.com','acc2.stanford1@stanford-school.com']) ||
-        (sid == 'stanford2' && email() in ['acc1.stanford2@stanford-school.com','acc2.stanford2@stanford-school.com'])
+        (sid == 'stanford2' && email() in ['acc1.stanford2@stanford-school.com','acc2.stanford2@stanford-school.com', 'shereen.abo.seada@stanford-school.com', 'mohamed.magdy@stanford-school.com'])
       );
     }
     function canReadSchool(sid) {
@@ -117,6 +117,14 @@ service cloud.firestore {
       allow create: if isAuth() && hasSchoolId() && canWriteToSchool(request.resource.data.schoolId);
       allow update: if isAuth() && schoolUnchanged() && canWriteToSchool(resource.data.schoolId);
       allow delete: if isAuth() && canWriteToSchool(resource.data.schoolId);
+    }
+
+
+    // سجل إضافات العهدة (expenses.html) — للمراجعة فقط
+    match /custodyAdditions/{docId} {
+      allow read: if isAuth() && (isAdmin() || canWriteToSchool(resource.data.schoolId));
+      allow create: if isAuth() && hasSchoolId() && canWriteToSchool(request.resource.data.schoolId);
+      allow update, delete: if isAuth() && isAdmin();
     }
 
     // ═══════════════════════════════════════════
@@ -292,6 +300,15 @@ service cloud.firestore {
       allow delete: if isAuth() && canWriteToSchool(resource.data.schoolId);
     }
 
+
+    // سجل توحيد أسماء الطلاب (student-names.html) — للتراجع
+    match /nameMergeLogs/{docId} {
+      allow read: if isAuth() && (isAdmin() || canWriteToSchool(resource.data.schoolId));
+      allow create: if isAuth() && hasSchoolId() && canWriteToSchool(request.resource.data.schoolId);
+      allow update: if isAuth() && schoolUnchanged() && canWriteToSchool(resource.data.schoolId);
+      allow delete: if isAuth() && isAdmin();
+    }
+
     // ═══════════════════════════════════════════
     // إشعارات الأدمن (Web Push + تنبيهات حية)
     // ═══════════════════════════════════════════
@@ -312,7 +329,8 @@ service cloud.firestore {
           'acc1.bristol@bristol-school.com', 'acc2.bristol@bristol-school.com', 'mohamed.galal@bristol-school.com',
           'acc1.cardiff@cardiff-school.com', 'acc2.cardiff@cardiff-school.com',
           'acc1.stanford1@stanford-school.com', 'acc2.stanford1@stanford-school.com',
-          'acc1.stanford2@stanford-school.com', 'acc2.stanford2@stanford-school.com'
+          'acc1.stanford2@stanford-school.com', 'acc2.stanford2@stanford-school.com',
+          'shereen.abo.seada@stanford-school.com', 'mohamed.magdy@stanford-school.com'
         ]
       );
       allow create, update: if isAuth() && isAdmin()

@@ -403,9 +403,9 @@ const BRISTOL_EXTRA_STAGES = {
     labelAr: "الثانوي",
     grades: ["أولى ثانوي"],
     prices: {
-      "مصروفات دراسية": 40000,
+      "مصروفات دراسية": 39025,
       "مصروفات - قسط 1": 20000,
-      "مصروفات - قسط 2": 20000,
+      "مصروفات - قسط 2": 19025,
       "باص": 0,
       "يونيفورم": 5000,
       "فايل": 700,
@@ -417,10 +417,26 @@ const BRISTOL_EXTRA_STAGES = {
   }
 };
 
+/**
+ * أسعار بريستول — نسخة من STAGES بأسعار القسط التاني الخاصة ببريستول
+ * (ستانفورد 1 و 2 بيفضلوا على أسعار STAGES الأصلية)
+ * المجموع (مصروفات دراسية) = القسط الأول + القسط التاني
+ */
+const BRISTOL_INST2 = { kg: 13320, grade: 13700, prep: 14530 };
+const BRISTOL_STAGES = (() => {
+  const out = JSON.parse(JSON.stringify(STAGES));
+  Object.entries(BRISTOL_INST2).forEach(([id, inst2]) => {
+    const p = out[id].prices;
+    p['مصروفات - قسط 2'] = inst2;
+    p['مصروفات دراسية'] = p['مصروفات - قسط 1'] + inst2;
+  });
+  return Object.assign(out, BRISTOL_EXTRA_STAGES);
+})();
+
 function getSchoolStages(sid) {
   const id = sid || (typeof SESSION !== 'undefined' && SESSION.get && SESSION.get()?.schoolId) || '';
   if (id === 'cardiff' && typeof CARDIFF_STAGES !== 'undefined') return CARDIFF_STAGES;
-  if (id === 'bristol') return Object.assign({}, STAGES, BRISTOL_EXTRA_STAGES);
+  if (id === 'bristol') return BRISTOL_STAGES;
   return STAGES;
 }
 
@@ -469,16 +485,20 @@ const CARDIFF_STAGES = {
     },
     gradeFees: {
       normal: {
-        "KG":    { total: 35750, inst1: 20000, inst2: 15750 },
-        "Grade": { total: 36400, inst1: 20000, inst2: 16400 }
+        "KG":    { total: 46410, inst1: 20000, inst2: 26410 },
+        "Grade": { total: 46875, inst1: 20000, inst2: 26875 },
+        "Prep":  { total: 47890, inst1: 20000, inst2: 27890 }
       },
       golden: {
-        "KG":    { total: 34935, inst1: 20000, inst2: 14935 },
-        "Grade": { total: 35650, inst1: 20000, inst2: 15650 }
+        "KG":    { total: 45800, inst1: 20000, inst2: 25800 },
+        "Grade": { total: 46100, inst1: 20000, inst2: 26100 },
+        "Prep":  { total: 46100, inst1: 20000, inst2: 26100 }   // سعر الإعدادي الذهبي مش محدد — مؤقتاً زي الابتدائي
       }
     },
     getGradeGroup: (grade) => {
-      return (grade === "KG1" || grade === "KG2") ? "KG" : "Grade";
+      if (grade === "KG1" || grade === "KG2") return "KG";
+      if (grade && grade.startsWith("Prep")) return "Prep";
+      return "Grade";
     },
     otherPrices: {
       "باص": 8000,

@@ -3,7 +3,7 @@
 //  الإصدار: يُحدَّث تلقائياً عند تغيير أي ملف
 // ============================================================
 
-const CACHE_NAME = 'mohasba-v41';
+const CACHE_NAME = 'mohasba-v44';
 
 // الملفات اللي هتتحفظ في الـ cache لأول مرة (App Shell)
 const APP_SHELL = [
@@ -32,7 +32,7 @@ const APP_SHELL = [
   '/student-affairs.html',
   '/hr.html',
   '/admin.html',
-  '/ACCOUNTS.html',
+  '/student-names.html',
   '/ticket.html',
 
   // أيقونات
