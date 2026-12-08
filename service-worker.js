@@ -3,7 +3,7 @@
 //  الإصدار: يُحدَّث تلقائياً عند تغيير أي ملف
 // ============================================================
 
-const CACHE_NAME = 'mohasba-v46';
+const CACHE_NAME = 'mohasba-v47';
 
 // الملفات اللي هتتحفظ في الـ cache لأول مرة (App Shell)
 const APP_SHELL = [
@@ -12,6 +12,7 @@ const APP_SHELL = [
   '/styles.css',
   '/layout.js',
   '/firebase-config.js',
+  '/sheets.js',
   '/pwa.js',
   '/manifest.json',
 

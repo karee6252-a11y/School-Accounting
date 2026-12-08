@@ -320,6 +320,7 @@
           <button class="btn btn-outline btn-sm" onclick="exportExcel()"> Excel</button>
           <button class="btn btn-outline btn-sm" onclick="exportPDF()"> PDF</button>
           <button class="btn btn-outline btn-sm" onclick="exportDailyExpensesSheet()" style="background:var(--accent);color:var(--primary);border-color:var(--primary);font-weight:800"> شيت المصروفات اليومي</button>
+          <button class="btn btn-outline btn-sm" onclick="openRefundsSheetModal()" style="font-weight:800"> شيت الاستردادات</button>
         </div>
       </div>
 
@@ -509,6 +510,25 @@
   </div>
 </div>
 
+<!-- REFUNDS SHEET MODAL — شيت الاستردادات -->
+<div class="modal-overlay hidden" id="refundsSheetModal">
+  <div class="modal-box" style="max-width:420px">
+    <div class="modal-header">
+      <span class="modal-title"> شيت الاستردادات التفصيلي</span>
+      <button class="modal-close" onclick="closeRefundsSheetModal()"></button>
+    </div>
+    <div class="modal-body">
+      <div class="alert alert-info" style="margin-bottom:1rem"><span>ℹ</span><span>كل الاستردادات بكل البنود: اسم الطالب، البند، المبلغ، الدفعة الأصلية، وملخص وتاب للمراجعة.</span></div>
+      <div class="form-group"><label class="form-label">من</label><input type="date" class="form-input" id="refSheetFrom" /></div>
+      <div class="form-group"><label class="form-label">إلى</label><input type="date" class="form-input" id="refSheetTo" /></div>
+    </div>
+    <div class="modal-footer">
+      <button class="btn btn-secondary" onclick="closeRefundsSheetModal()">إلغاء</button>
+      <button class="btn btn-primary" id="refSheetBtn" onclick="runRefundsSheet()"> تصدير الشيت</button>
+    </div>
+  </div>
+</div>
+
 <!-- ==============================
      CUSTODIAN MODAL — تعديل عهدة (إضافة عهدة فقط)
      ============================== -->
@@ -551,7 +571,24 @@
 <script src="firebase-config.js?v=3.7"></script>
 <script src="layout.js?v=2.8"></script>
 <script src="/pwa.js?v=8"></script>
+<script src="sheets.js?v=1.0"></script>
 <script>
+  function openRefundsSheetModal() {
+    const f = document.getElementById('refSheetFrom'), t = document.getElementById('refSheetTo');
+    if (!f.value) f.value = ACADEMIC_YEAR_START;
+    if (!t.value) t.value = localDateStr(new Date());
+    document.getElementById('refundsSheetModal').classList.remove('hidden');
+  }
+  function closeRefundsSheetModal() { document.getElementById('refundsSheetModal').classList.add('hidden'); }
+  async function runRefundsSheet() {
+    const btn = document.getElementById('refSheetBtn'), orig = btn.textContent;
+    const from = document.getElementById('refSheetFrom').value, to = document.getElementById('refSheetTo').value;
+    if (!from || !to || from > to) { alert('اختار فترة صحيحة'); return; }
+    btn.disabled = true; btn.textContent = 'جاري التجهيز...';
+    try { const r = await exportRefundsReport({ schoolId: SESSION.get().schoolId, from, to }); if (r) closeRefundsSheetModal(); }
+    catch (e) { console.error(e); alert('حصل خطأ في تجهيز الشيت: ' + (e.message || e)); }
+    finally { btn.disabled = false; btn.textContent = orig; }
+  }
 
 
   renderLayout('expenses', 'بند المصروفات');

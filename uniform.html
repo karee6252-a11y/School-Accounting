@@ -187,7 +187,10 @@
               <input type="date" class="form-input" id="uniExportTo" />
             </div>
           </div>
-          <button class="btn btn-primary" type="button" id="uniExportBtn" onclick="exportUniformSheets()">تصدير شيت القطع والباكدج</button>
+          <div style="display:flex;gap:0.5rem;flex-wrap:wrap">
+            <button class="btn btn-primary" type="button" id="uniReportBtn" onclick="exportUniformDetailedReport()">📊 شيت اليونيفورم التفصيلي (المدفوعات والبيان)</button>
+            <button class="btn btn-secondary" type="button" id="uniExportBtn" onclick="exportUniformSheets()">تصدير شيت القطع والباكدج</button>
+          </div>
         </div>
       </div>
 
@@ -274,6 +277,7 @@
 <script src="layout.js?v=2.7"></script>
 <script src="/pwa.js?v=8"></script>
 <script src="https://cdn.jsdelivr.net/npm/exceljs@4.4.0/dist/exceljs.min.js"></script>
+<script src="sheets.js?v=1.0"></script>
 <script>
   renderLayout('uniform', 'اختيار اليونيفورم');
   const session = SESSION.get();
@@ -652,6 +656,19 @@
       if (l.size && !sizeById[l.id]) sizeById[l.id] = l.size;
     });
     return { qtyById, sizeById };
+  }
+
+  async function exportUniformDetailedReport() {
+    const btn = document.getElementById('uniReportBtn');
+    const orig = btn.textContent;
+    btn.disabled = true; btn.textContent = 'جاري التجهيز...';
+    try {
+      const from = document.getElementById('uniExportFrom').value || ACADEMIC_YEAR_START;
+      const to = document.getElementById('uniExportTo').value || localDateStr(new Date());
+      await exportUniformReport({ schoolId, from, to });
+    } catch (e) {
+      console.error(e); alert('حصل خطأ في تجهيز الشيت: ' + (e.message || e));
+    } finally { btn.disabled = false; btn.textContent = orig; }
   }
 
   async function exportUniformSheets() {
