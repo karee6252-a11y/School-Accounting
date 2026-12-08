@@ -129,7 +129,7 @@
 <script src="https://www.gstatic.com/firebasejs/9.22.0/firebase-app-compat.js"></script>
 <script src="https://www.gstatic.com/firebasejs/9.22.0/firebase-auth-compat.js"></script>
 <script src="https://www.gstatic.com/firebasejs/9.22.0/firebase-firestore-compat.js"></script>
-<script src="firebase-config.js?v=3.6"></script>
+<script src="firebase-config.js?v=3.7"></script>
 <script src="layout.js?v=2.6"></script>
 <script src="/pwa.js?v=8"></script>
 <script>
@@ -321,8 +321,15 @@
         }
         if (d.date >= firstOfWeekStr && d.date <= todayStr) weekCount++;
 
-        if (d.paymentItem)
+        // توزيع على البنود الفعلية (مش نص الإيصال كله) — بعد الاستردادات
+        if (typeof txItemAmounts === 'function') {
+          txItemAmounts(d).forEach(x => {
+            const key = String(x.item || '').startsWith('مصروفات') ? 'مصروفات دراسية' : (x.item || 'غير محدد');
+            itemTotals[key] = (itemTotals[key] || 0) + x.amount;
+          });
+        } else if (d.paymentItem) {
           itemTotals[d.paymentItem] = (itemTotals[d.paymentItem] || 0) + amount;
+        }
 
         if (d.stage) {
           if (!stageTotals[d.stage]) stageTotals[d.stage] = { total: 0, count: 0 };

@@ -684,11 +684,117 @@ function readUniformLineQty(line) {
   return 1;
 }
 
-function uniformItemAmount(tx) {
-  if (Array.isArray(tx && tx.paymentItems)) {
-    const row = tx.paymentItems.find(pi => (pi.item || '').trim() === 'يونيفورم');
-    if (row) return Number(row.netPrice != null ? row.netPrice : row.price) || 0;
+// ========================================
+// توزيع المبلغ المدفوع فعلاً على بنود الإيصال (بعد الاستردادات)
+// ─────────────────────────────────────────
+// الاسترداد بيقلل tx.amount ويتسجل في tx.refunds[] ببيانه.
+// القديم كان بيوزّع المبلغ بعد الاسترداد بالنسبة على كل البنود — فاسترداد قطعة يونيفورم
+// كان بيتخصم من المصروفات كمان. هنا كل استرداد بيتخصم من البند المذكور في بيانه.
+// ========================================
+function itemCategory(name) {
+  const n = String(name || '');
+  if (/يونيفورم|بنطلون|بولو|تي?شي?رت|جاك[يت]|سويت|مقاس|قطع[ةه]?/.test(n)) return 'uni';
+  if (/باص/.test(n)) return 'bus';
+  if (/سمر/.test(n)) return 'summer';
+  if (/أبليكيشن|ابليكيشن|ابلكيشن|أبلكيشن|التقديم/.test(n)) return 'app';
+  if (/فايل|ملف/.test(n)) return 'file';
+  if (/مصروفات|رسوم|قسط/.test(n)) return 'fees';
+  return 'other';
+}
+
+function refundCategories(notes) {
+  const t = String(notes || '');
+  const cats = new Set();
+  if (/يونيفورم|بنطلون|بولو|تي?شي?رت|جاك[يت]|سويت|مقاس|قطع[ةه]?/.test(t)) cats.add('uni');
+  if (/باص/.test(t)) cats.add('bus');
+  if (/سمر/.test(t)) cats.add('summer');
+  if (/أبليكيشن|ابليكيشن|ابلكيشن|أبلكيشن|التقديم/.test(t)) cats.add('app');
+  if (/فايل|ملف/.test(t)) cats.add('file');
+  if (/مصروفات|رسوم|قسط|المبل[غع] المدفوع/.test(t)) cats.add('fees');
+  return cats;
+}
+
+/**
+ * يرجع [{ item, amount }] — المدفوع فعلاً في كل بند، ومجموعهم = tx.amount
+ */
+function txItemAmounts(tx) {
+  if (!tx) return [];
+  const paid = Number(tx.amount) || 0;
+  const refunds = Array.isArray(tx.refunds) ? tx.refunds : [];
+  const refundTotal = refunds.reduce((s, r) => s + (Number(r && r.amount) || 0), 0);
+  const origPaid = paid + refundTotal;
+
+  let items;
+  if (Array.isArray(tx.paymentItems) && tx.paymentItems.length) {
+    items = tx.paymentItems.map(pi => {
+      if (pi && typeof pi === 'object') {
+        const price = Number(pi.price) || 0, disc = Number(pi.discount) || 0;
+        const net = pi.netPrice != null ? Number(pi.netPrice) || 0 : price * (1 - disc / 100);
+        return { item: String(pi.item || '').trim(), net };
+      }
+      return { item: String(pi || '').trim(), net: 0 };
+    });
+  } else {
+    const parts = String(tx.paymentItem || '').split('+').map(s => s.trim()).filter(Boolean);
+    items = (parts.length ? parts : ['']).map(p => ({ item: p, net: 0 }));
   }
+
+  // 1) توزيع المدفوع الأصلي (قبل الاسترداد): مدفوع بالكامل → كل بند بقيمته، جزئي → بالنسبة
+  const totalNet = items.reduce((s, x) => s + x.net, 0);
+  const alloc = items.map(() => 0);
+  if (totalNet > 0 && origPaid >= totalNet - 0.5) {
+    items.forEach((x, i) => { alloc[i] = x.net; });
+    alloc[alloc.length - 1] += origPaid - totalNet;
+  } else if (totalNet > 0) {
+    let used = 0;
+    items.forEach((x, i) => {
+      if (i === items.length - 1) alloc[i] = origPaid - used;
+      else { alloc[i] = Math.round(origPaid * x.net / totalNet); used += alloc[i]; }
+    });
+  } else {
+    items.forEach((x, i) => { alloc[i] = origPaid / items.length; });
+  }
+
+  // 2) خصم كل استرداد من البنود المذكورة في بيانه (البنود غير المصروفات الأول بالكامل، الباقي من المصروفات)
+  const cats = items.map(x => itemCategory(x.item));
+  const takeFrom = (idxs, amount) => {
+    let left = amount;
+    idxs.forEach(i => { if (left <= 0) return; const t = Math.min(alloc[i], left); alloc[i] -= t; left -= t; });
+    return left;
+  };
+  const proportional = (amount) => {
+    const avail = alloc.reduce((s, a) => s + Math.max(a, 0), 0);
+    if (avail <= 0) { alloc[alloc.length - 1] -= amount; return; }
+    let used = 0, last = -1;
+    alloc.forEach((a, i) => { if (a > 0) last = i; });
+    alloc.forEach((a, i) => {
+      if (a <= 0) return;
+      const t = i === last ? amount - used : Math.min(a, Math.round(amount * a / avail));
+      alloc[i] -= t; used += t;
+    });
+  };
+  refunds.forEach(r => {
+    const amt = Number(r && r.amount) || 0;
+    if (amt <= 0) return;
+    const want = refundCategories(r.notes);
+    const nonFee = cats.map((c, i) => i).filter(i => want.has(cats[i]) && cats[i] !== 'fees');
+    const fee = cats.map((c, i) => i).filter(i => want.has(cats[i]) && cats[i] === 'fees');
+    let left = amt;
+    if (nonFee.length || fee.length) left = takeFrom(fee.length ? nonFee.concat(fee) : nonFee, left);
+    if (left > 0) proportional(left);
+  });
+
+  // تقريب بحيث المجموع = المدفوع الحالي بالظبط
+  const out = items.map((x, i) => ({ item: x.item, amount: Math.round(alloc[i] * 100) / 100 }));
+  const diff = Math.round((paid - out.reduce((s, x) => s + x.amount, 0)) * 100) / 100;
+  if (diff && out.length) out[out.length - 1].amount = Math.round((out[out.length - 1].amount + diff) * 100) / 100;
+  return out;
+}
+
+/** المدفوع فعلاً في اليونيفورم في الإيصال ده (بعد الاسترداد) */
+function uniformItemAmount(tx) {
+  const rows = txItemAmounts(tx).filter(x => x.item === 'يونيفورم');
+  if (rows.length) return rows.reduce((s, x) => s + x.amount, 0);
   return Number(tx && tx.amount) || 0;
 }
 

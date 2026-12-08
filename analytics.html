@@ -376,7 +376,7 @@
 <script src="https://www.gstatic.com/firebasejs/9.22.0/firebase-auth-compat.js"></script>
 <script src="https://www.gstatic.com/firebasejs/9.22.0/firebase-firestore-compat.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
-<script src="firebase-config.js?v=3.6"></script>
+<script src="firebase-config.js?v=3.7"></script>
 <script src="layout.js?v=2.6"></script>
 <script src="/pwa.js?v=8"></script>
 <script>
@@ -1252,6 +1252,14 @@ function allocateTxAmounts(d) {
   const paidAmount = Number(d.amount) || 0;
   const rows = [];
 
+  // المدفوع فعلاً في كل بند بعد الاستردادات (firebase-config.js → txItemAmounts)
+  if (typeof txItemAmounts === 'function' && Array.isArray(d.paymentItems) && d.paymentItems.length > 0) {
+    const nets = d.paymentItems.map(pi => (pi && typeof pi === 'object')
+      ? (pi.netPrice != null ? Number(pi.netPrice) || 0 : (Number(pi.price) || 0) * (1 - (Number(pi.discount) || 0) / 100))
+      : 0);
+    txItemAmounts(d).forEach((x, i) => { if (x.item) rows.push({ item: x.item, amount: x.amount, due: nets[i] || 0 }); });
+  } else
+
   if (Array.isArray(d.paymentItems) && d.paymentItems.length > 0) {
     const itemNetPrices = d.paymentItems.map(pi => {
       if (typeof pi === 'object' && pi.item) {
@@ -1476,10 +1484,16 @@ function buildItemStats(filterYm) {
   return map;
 }
 
+// استرداد مربوط بدفعة: مبلغه اتخصم من الدفعة نفسها (الإيراد قل) — لو اتحسب كمصروف كمان يبقى اتخصم مرتين
+function refundAlreadyInRevenue(e) {
+  return e && e.category === 'refund' && !!e.linkedTransactionId;
+}
+
 function totalSystemExpenses(filterYm) {
   if (isTadkheelMode()) return 0;
   return round2(allExp.reduce((s, e) => {
     if (!isInAnalysisRange(e.date)) return s;
+    if (refundAlreadyInRevenue(e)) return s;
     const ym = dateToYm(e.date);
     if (filterYm && ym !== filterYm) return s;
     return s + (Number(e.amount) || 0);
@@ -1664,6 +1678,7 @@ function renderAll() {
   document.getElementById('kpiTxCount').textContent = txCount + ' توزيع بند';
   document.getElementById('kpiExpCount').textContent = allExp.filter(e => {
     if (!isInAnalysisRange(e.date)) return false;
+    if (refundAlreadyInRevenue(e)) return false;
     const ym = dateToYm(e.date);
     if (selectedMonthYm && ym !== selectedMonthYm) return false;
     return true;
@@ -2199,7 +2214,7 @@ async function exportAnalyticsExcel() {
 
     const kpiRows = [
       ['إجمالي الإيراد الفعلي (التحصيل)', actualRev, txCount + ' توزيع بند', GRN, LTGRN],
-      ['إجمالي المصروف الفعلي (النظام)', sysExp, allExp.filter(e => isInAnalysisRange(e.date)).length + ' مصروف', RED, LTRED],
+      ['إجمالي المصروف الفعلي (النظام)', sysExp, allExp.filter(e => isInAnalysisRange(e.date) && !refundAlreadyInRevenue(e)).length + ' مصروف (الاستردادات المربوطة مخصومة من الإيراد)', RED, LTRED],
       ['صافي فعلي (إيراد − مصروف)', netActual, netActual >= 0 ? 'فائض' : 'عجز', netActual >= 0 ? GRN : RED, netActual >= 0 ? LTGRN : LTRED],
       ['إيراد يدوي (للتحليل)', manualRev, 'إدخالات يدوية', 'FF1565C0', 'FFE3F2FD'],
       ['مصروف يدوي (للتحليل)', manualExp, 'إدخالات يدوية', 'FFE65100', 'FFFFF3E0'],

@@ -99,7 +99,7 @@
 <script src="https://www.gstatic.com/firebasejs/9.22.0/firebase-app-compat.js"></script>
 <script src="https://www.gstatic.com/firebasejs/9.22.0/firebase-auth-compat.js"></script>
 <script src="https://www.gstatic.com/firebasejs/9.22.0/firebase-firestore-compat.js"></script>
-<script src="firebase-config.js?v=3.6"></script>
+<script src="firebase-config.js?v=3.7"></script>
 <script src="layout.js?v=2.7"></script>
 <script src="/pwa.js?v=8"></script>
 <script src="https://cdn.jsdelivr.net/npm/exceljs@4.4.0/dist/exceljs.min.js"></script>
@@ -258,15 +258,19 @@
           if (filterItem === '__other__') {
             // إيرادات أخرى = أي بند مش من البنود الأساسية وليس فايل
             const mainItems = ['مصروفات دراسية','مصروفات','باص','يونيفورم','أبليكيشن','فايل'];
-            const hasOther = (d.paymentItem || '').split('+').map(s => s.trim()).some(p => !mainItems.includes(p) && !p.includes('فايل'))
+            // الأقساط (مصروفات - قسط 1/2/3) بند أساسي مش إيرادات أخرى
+            const isMain = n => mainItems.includes(n) || n.includes('فايل') || n.includes('مصروفات');
+            const hasOther = (d.paymentItem || '').split('+').map(s => s.trim()).some(p => p && !isMain(p))
               || (Array.isArray(d.paymentItems) && d.paymentItems.some(pi => {
                 const n = (pi.item || '').trim();
-                return !mainItems.includes(n) && !n.includes('فايل');
+                return n && !isMain(n);
               }));
             if (!hasOther) return;
           } else {
-            const inString = (d.paymentItem || '').split('+').map(s => s.trim()).includes(filterItem);
-            const inArray  = Array.isArray(d.paymentItems) && d.paymentItems.some(pi => (pi.item || '').trim() === filterItem);
+            // "مصروفات دراسية" تشمل الأقساط كمان (مصروفات - قسط 1/2/3)
+            const matchItem = n => filterItem === 'مصروفات دراسية' ? n.includes('مصروفات') : n === filterItem;
+            const inString = (d.paymentItem || '').split('+').map(s => s.trim()).some(matchItem);
+            const inArray  = Array.isArray(d.paymentItems) && d.paymentItems.some(pi => matchItem((pi.item || '').trim()));
             if (!inString && !inArray) return;
           }
         }
@@ -377,6 +381,12 @@
       else if (name.includes('أبليكيشن')) { out.app   += itemAmt; }
       else if (name === 'فايل' || name.includes('فايل')) { out.file  += itemAmt; } // فايل
       else { out.other += itemAmt; } // رحلات / امتحانات / إيرادات أخرى
+    }
+
+    // المدفوع فعلاً في كل بند بعد الاستردادات (firebase-config.js → txItemAmounts)
+    if (typeof txItemAmounts === 'function') {
+      txItemAmounts(d).forEach(x => assignItem(x.item, x.amount));
+      return out;
     }
 
     if (Array.isArray(d.paymentItems) && d.paymentItems.length > 0) {
@@ -1638,6 +1648,14 @@
       s.payments.sort((a,b) => a.date.localeCompare(b.date));
 
       s.payments.forEach(tx => {
+        // المدفوع فعلاً في كل بند بعد الاستردادات
+        if (typeof txItemAmounts === 'function') {
+          txItemAmounts(tx).forEach(x => {
+            const bucket = resolveItemBucket(x.item);
+            s.items[bucket] = (s.items[bucket] || 0) + x.amount;
+          });
+          return;
+        }
         const items = tx.paymentItems;
         if (Array.isArray(items) && items.length > 0) {
           items.forEach(pi => {
@@ -1664,6 +1682,9 @@
         return (tx.paymentItem || '').includes('مصروفات دراسية');
       });
       s.installments = feePayments.slice(0, 3).map(tx => {
+        if (typeof txItemAmounts === 'function') {
+          return txItemAmounts(tx).filter(x => x.item.includes('مصروفات')).reduce((a, x) => a + x.amount, 0);
+        }
         if (Array.isArray(tx.paymentItems) && tx.paymentItems.length > 0) {
           const feeItem = tx.paymentItems.find(pi => (pi.item||'').includes('مصروفات'));
           return feeItem ? Number(feeItem.netPrice || feeItem.price || 0) : 0;
