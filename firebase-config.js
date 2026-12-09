@@ -691,12 +691,21 @@ function readUniformLineQty(line) {
 // القديم كان بيوزّع المبلغ بعد الاسترداد بالنسبة على كل البنود — فاسترداد قطعة يونيفورم
 // كان بيتخصم من المصروفات كمان. هنا كل استرداد بيتخصم من البند المذكور في بيانه.
 // ========================================
+// أبليكيشن بكل طرق الكتابة: أبليكيشن / ابليكيشن / ابلكيشن / أبليكشن / ابلكشن ...
+const APP_ITEM_RE = /[أاإ]ب\s*لي?\s*كي?\s*شن|التقديم/;
+
+/** اسم البند الموحّد — كل أشكال كتابة الأبليكيشن ترجع "أبليكيشن" */
+function canonicalItemName(name) {
+  const n = String(name || '').trim();
+  return APP_ITEM_RE.test(n) && !/[+]/.test(n) ? 'أبليكيشن' : n;
+}
+
 function itemCategory(name) {
   const n = String(name || '');
   if (/يونيفورم|بنطلون|بولو|تي?شي?رت|جاك[يت]|سويت|مقاس|قطع[ةه]?/.test(n)) return 'uni';
   if (/باص/.test(n)) return 'bus';
   if (/سمر/.test(n)) return 'summer';
-  if (/أبليكيشن|ابليكيشن|ابلكيشن|أبلكيشن|التقديم/.test(n)) return 'app';
+  if (APP_ITEM_RE.test(n)) return 'app';
   if (/فايل|ملف/.test(n)) return 'file';
   if (/مصروفات|رسوم|قسط/.test(n)) return 'fees';
   return 'other';
@@ -708,7 +717,7 @@ function refundCategories(notes) {
   if (/يونيفورم|بنطلون|بولو|تي?شي?رت|جاك[يت]|سويت|مقاس|قطع[ةه]?/.test(t)) cats.add('uni');
   if (/باص/.test(t)) cats.add('bus');
   if (/سمر/.test(t)) cats.add('summer');
-  if (/أبليكيشن|ابليكيشن|ابلكيشن|أبلكيشن|التقديم/.test(t)) cats.add('app');
+  if (APP_ITEM_RE.test(t)) cats.add('app');
   if (/فايل|ملف/.test(t)) cats.add('file');
   if (/مصروفات|رسوم|قسط|المبل[غع] المدفوع/.test(t)) cats.add('fees');
   return cats;
@@ -730,13 +739,13 @@ function txItemAmounts(tx) {
       if (pi && typeof pi === 'object') {
         const price = Number(pi.price) || 0, disc = Number(pi.discount) || 0;
         const net = pi.netPrice != null ? Number(pi.netPrice) || 0 : price * (1 - disc / 100);
-        return { item: String(pi.item || '').trim(), net };
+        return { item: canonicalItemName(pi.item), net };
       }
-      return { item: String(pi || '').trim(), net: 0 };
+      return { item: canonicalItemName(pi), net: 0 };
     });
   } else {
     const parts = String(tx.paymentItem || '').split('+').map(s => s.trim()).filter(Boolean);
-    items = (parts.length ? parts : ['']).map(p => ({ item: p, net: 0 }));
+    items = (parts.length ? parts : ['']).map(p => ({ item: canonicalItemName(p), net: 0 }));
   }
 
   // 1) توزيع المدفوع الأصلي (قبل الاسترداد): مدفوع بالكامل → كل بند بقيمته، جزئي → بالنسبة

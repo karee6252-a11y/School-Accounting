@@ -238,7 +238,7 @@
 <script src="https://www.gstatic.com/firebasejs/9.22.0/firebase-auth-compat.js"></script>
 <script src="https://www.gstatic.com/firebasejs/9.22.0/firebase-firestore-compat.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/exceljs@4.4.0/dist/exceljs.min.js"></script>
-<script src="firebase-config.js?v=3.7"></script>
+<script src="firebase-config.js?v=3.8"></script>
 <script src="layout.js?v=2.6"></script>
 <script src="/pwa.js?v=8"></script>
 <script>
@@ -287,6 +287,14 @@
     }
   }
 
+  // يربط اسم البند في الإيصال بعمود جدول المقارنة (مصروفات - قسط 1 → مصروفات دراسية، أبليكيشن → ابليكيشن ...)
+  function adminItemKey(name, ITEMS) {
+    const exact = ITEMS.find(k => k === name);
+    if (exact) return exact;
+    const col = { fees: 'مصروفات دراسية', bus: 'باص', uni: 'يونيفورم', file: 'فايل', app: 'ابليكيشن' }[itemCategory(name)];
+    return col && ITEMS.includes(col) ? col : null;
+  }
+
   async function loadOverview() {
     const { from, to } = getAdminDateRange();
     const cardsContainer = document.getElementById('schoolReportCards');
@@ -307,7 +315,7 @@
           total += d.amount || 0;
           students.add(d.studentName);
           if (d.paymentItems && Array.isArray(d.paymentItems)) {
-            txItemAmounts(d).forEach(x => { const key = ITEMS.find(k => k === x.item); if (key) itemTotals[key] += x.amount; });
+            txItemAmounts(d).forEach(x => { const key = adminItemKey(x.item, ITEMS); if (key) itemTotals[key] += x.amount; });
           } else if (d.paymentItem) {
             const matchedItem = ITEMS.find(i => d.paymentItem.includes(i));
             if (matchedItem) itemTotals[matchedItem] += d.amount || 0;
