@@ -11,7 +11,7 @@
   <meta name="apple-mobile-web-app-title" content="School System" />
   <link rel="apple-touch-icon" href="/icons/apple-touch-icon.png" />
 <title>الرئيسية - نظام المحاسبة</title>
-  <link rel="stylesheet" href="styles.css?v=2.6" />
+  <link rel="stylesheet" href="styles.css?v=3.0" />
 </head>
 <body>
 
@@ -129,7 +129,7 @@
 <script src="https://www.gstatic.com/firebasejs/9.22.0/firebase-app-compat.js"></script>
 <script src="https://www.gstatic.com/firebasejs/9.22.0/firebase-auth-compat.js"></script>
 <script src="https://www.gstatic.com/firebasejs/9.22.0/firebase-firestore-compat.js"></script>
-<script src="firebase-config.js?v=3.8"></script>
+<script src="firebase-config.js?v=3.9"></script>
 <script src="layout.js?v=2.6"></script>
 <script src="/pwa.js?v=8"></script>
 <script>
@@ -142,7 +142,7 @@
   // CACHE — sessionStorage لمدة 10 دقائق
   // كل مستخدم عنده cache منفصل بالـ schoolId
   // ─────────────────────────────────────────
-  const CACHE_KEY    = `dash_v2_${schoolId}`;
+  const CACHE_KEY    = `dash_v3_${schoolId}`;
   const CACHE_TTL_MS = 10 * 60 * 1000;
 
   function getCached() {
@@ -225,10 +225,10 @@
       d.recentDocs.forEach(r => {
         const tr = document.createElement('tr');
         tr.innerHTML = `
-          <td><strong>${r.studentName}</strong><br><span class="text-sm text-muted">${r.grade}</span></td>
-          <td><span class="badge badge-primary">${r.paymentItem}</span></td>
+          <td><strong>${escapeHtml(r.studentName)}</strong><br><span class="text-sm text-muted">${escapeHtml(r.grade)}</span></td>
+          <td><span class="badge badge-primary">${escapeHtml(r.paymentItem)}</span></td>
           <td class="text-bold text-primary">${formatCurrency(r.amount)}</td>
-          <td class="text-sm text-muted">${r.date}</td>`;
+          <td class="text-sm text-muted">${escapeHtml(r.date)}</td>`;
         tbody.appendChild(tr);
       });
     }
@@ -259,7 +259,7 @@
       prep:   '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 10v6M2 10l10-5 10 5-10 5z"/><path d="M6 12v5c3 3 9 3 12 0v-5"/></svg>'
     };
     const defIcon = '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="2"/></svg>';
-    document.getElementById('stageStats').innerHTML = Object.entries(STAGES).map(([key, stage]) => {
+    document.getElementById('stageStats').innerHTML = Object.entries(getSchoolStages(schoolId)).map(([key, stage]) => {
       const sd = d.stageTotals[key] || { total: 0, count: 0 };
       return `<div class="stat-card">
         <div class="stat-icon">${icons[key] || defIcon}</div>
@@ -296,7 +296,8 @@
     try {
       // query الشهر + آخر التحصيلات فقط — 2 بدل 4
       const [monthSnap, recentSnap] = await Promise.all([
-        col.where('date', '>=', firstOfMonthStr)
+        // من أول الأسبوع لو بدأ في الشهر اللي فات — عشان عدد عمليات الأسبوع يبقى صح
+        col.where('date', '>=', firstOfWeekStr < firstOfMonthStr ? firstOfWeekStr : firstOfMonthStr)
            .where('date', '<=', lastOfMonthStr)
            .get(),
         col.orderBy('createdAt', 'desc').limit(8).get()
@@ -312,6 +313,8 @@
       monthSnap.forEach(doc => {
         const d      = doc.data();
         const amount = Number(d.amount) || 0;
+        if (d.date >= firstOfWeekStr && d.date <= todayStr) weekCount++;
+        if (d.date < firstOfMonthStr) return; // قبل الشهر — للأسبوع بس
         monthTotal  += amount;
 
         if (d.date === todayStr) {
@@ -319,7 +322,6 @@
           todayCount++;
           if (d.studentName) todayStudentsSet.add(d.studentName);
         }
-        if (d.date >= firstOfWeekStr && d.date <= todayStr) weekCount++;
 
         // توزيع على البنود الفعلية (مش نص الإيصال كله) — بعد الاستردادات
         if (typeof txItemAmounts === 'function') {
@@ -353,7 +355,7 @@
         todayTotal, todayCount,
         todayStudents: todayStudentsSet.size,
         weekCount,
-        monthTotal, monthCount: monthSnap.size,
+        monthTotal, monthCount: monthSnap.docs.filter(x => (x.data().date || "") >= firstOfMonthStr).length,
         recentDocs, itemTotals, stageTotals
       };
 

@@ -11,7 +11,7 @@
   <meta name="apple-mobile-web-app-title" content="School System" />
   <link rel="apple-touch-icon" href="/icons/apple-touch-icon.png" />
 <title>المديونيات - نظام المحاسبة</title>
-  <link rel="stylesheet" href="styles.css?v=2.6" />
+  <link rel="stylesheet" href="styles.css?v=3.0" />
   <style>
     .debt-status-badge {
       display: inline-flex; align-items: center; gap: 0.3rem;
@@ -121,6 +121,12 @@
             </select>
           </div>
           <div>
+            <label class="form-label">السنة الدراسية</label>
+            <select class="form-select" id="filterYear" onchange="applyFilters();updateSummaryCards()">
+              <option value="">كل السنين</option>
+            </select>
+          </div>
+          <div>
             <label class="form-label">الحالة</label>
             <select class="form-select" id="filterStatus" onchange="applyFilters()">
               <option value="">الكل</option>
@@ -142,6 +148,7 @@
           <div style="display:flex;gap:0.5rem;align-items:center">
             <span class="badge badge-primary" id="tableCount">0 سجل</span>
             <button class="btn btn-outline btn-sm" onclick="exportDebtsPDF()"> PDF</button>
+            <button class="btn btn-outline btn-sm" onclick="repairTxDebts()" title="بيصلّح الإيصالات اللي لسه مكتوب عليها مديونية اتسددت">🔧 مزامنة مديونية الإيصالات</button>
             <button class="btn btn-outline btn-sm" onclick="exportDebtsExcel()"> Excel</button>
           </div>
         </div>
@@ -218,7 +225,7 @@
 <script src="https://www.gstatic.com/firebasejs/9.22.0/firebase-auth-compat.js"></script>
 <script src="https://www.gstatic.com/firebasejs/9.22.0/firebase-firestore-compat.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/exceljs@4.4.0/dist/exceljs.min.js"></script>
-<script src="firebase-config.js?v=3.8"></script>
+<script src="firebase-config.js?v=3.9"></script>
 <script src="layout.js?v=2.6"></script>
 <script src="/pwa.js?v=8"></script>
 <script>
@@ -244,6 +251,7 @@
         .get();
 
       allDebts = snap.docs.map(d => ({ id: d.id, ...d.data() }));
+      fillYearFilter();
       applyFilters();
       updateSummaryCards();
     } catch(err) {
@@ -253,22 +261,41 @@
         allDebts = snap2.docs
           .map(d => ({ id: d.id, ...d.data() }))
           .sort((a,b) => (b.date||'') > (a.date||'') ? 1 : -1);
+        fillYearFilter();
         applyFilters();
         updateSummaryCards();
       } catch(err2) {
         document.getElementById('debtsTableBody').innerHTML =
-          `<tr><td colspan="11"><div class="alert alert-error">خطأ في التحميل: ${err2.message}</div></td></tr>`;
+          `<tr><td colspan="11"><div class="alert alert-error">خطأ في التحميل: ${escapeHtml(err2.message)}</div></td></tr>`;
       }
     }
   }
 
   // =============== FILTERS ===============
+  function debtYear(d) { return d.academicYear || getAcademicYear(d.date) || ''; }
+  function fillYearFilter() {
+    const sel = document.getElementById('filterYear');
+    const prev = sel.dataset.init ? sel.value : ACADEMIC_YEAR;
+    const years = [...new Set(allDebts.map(debtYear).filter(Boolean))].sort().reverse();
+    if (!years.includes(ACADEMIC_YEAR)) years.unshift(ACADEMIC_YEAR);
+    sel.innerHTML = '<option value="">كل السنين</option>' + years.map(y => `<option value="${y}">${y}</option>`).join('');
+    sel.value = (prev === '' || years.includes(prev)) ? prev : ACADEMIC_YEAR;
+    sel.dataset.init = '1';
+  }
+  function yearDebts() {
+    const y = document.getElementById('filterYear').value;
+    return y ? allDebts.filter(d => debtYear(d) === y) : allDebts;
+  }
+  function yearLabel() {
+    const y = document.getElementById('filterYear').value;
+    return y ? 'السنة الدراسية ' + y : 'كل السنين';
+  }
   function applyFilters() {
     const name   = document.getElementById('filterName').value.trim().toLowerCase();
     const stage  = document.getElementById('filterStage').value;
     const status = document.getElementById('filterStatus').value;
 
-    filteredDebts = allDebts.filter(d => {
+    filteredDebts = yearDebts().filter(d => {
       if (name  && !(d.studentName||'').toLowerCase().includes(name)) return false;
       if (stage && d.stage !== stage) return false;
       if (status === 'pending'  && !((d.remaining||0) > 0 && (d.paid||0) === 0)) return false;
@@ -319,7 +346,7 @@
       tr.innerHTML = `
         <td class="text-sm text-muted">${i+1}</td>
         <td><strong>${escapeHtml(d.studentName)}</strong><br><span class="text-sm text-muted">${escapeHtml(d.grade||'')}</span></td>
-        <td><span class="badge badge-primary">${escapeHtml(STAGES[d.stage]?.labelAr || (typeof CARDIFF_STAGES !== 'undefined' && CARDIFF_STAGES[d.stage]?.labelAr) || d.stage)}</span></td>
+        <td><span class="badge badge-primary">${escapeHtml(getSchoolStages(schoolId)[d.stage]?.labelAr || (typeof CARDIFF_STAGES !== 'undefined' && CARDIFF_STAGES[d.stage]?.labelAr) || d.stage)}</span></td>
         <td>${escapeHtml(d.paymentItem)}</td>
         <td class="text-bold">${formatCurrency(due)}</td>
         <td style="color:#27ae60;font-weight:700">${formatCurrency(paid)}</td>
@@ -330,7 +357,7 @@
             <div class="progress-bar-fill ${isSettled?'done':''}" style="width:${pct}%"></div>
           </div>
         </td>
-        <td class="text-sm text-muted">${d.date||'—'}</td>
+        <td class="text-sm text-muted">${escapeHtml(d.date||'—')}</td>
         <td>${statusBadge}</td>
         <td>
           ${!isSettled
@@ -356,6 +383,7 @@
 
   // =============== SUMMARY CARDS ===============
   function updateSummaryCards() {
+    const allDebts = yearDebts();
     const pending  = allDebts.filter(d => (d.remaining||0) > 0 && (d.paid||0) === 0);
     const partial  = allDebts.filter(d => (d.remaining||0) > 0 && (d.paid||0) > 0);
     const settled  = allDebts.filter(d => (d.remaining||0) <= 0);
@@ -441,9 +469,61 @@
       const isFullyPaid  = newRemaining <= 0;
       const today        = localDateStr();
       const school       = SESSION.getSchool();
+      const debtRef      = db.collection('debts').doc(currentDebt.id);
 
-      // تحديث سجل الدين
-      await db.collection('debts').doc(currentDebt.id).update({
+      // الإيصالات اللي عليها الدين ده (debtId أو transactionId) — عشان نقلل debt فيها كمان
+      const linkedTx = {};
+      const [byDebtId, byTxId] = await Promise.all([
+        db.collection('transactions').where('schoolId', '==', schoolId).where('debtId', '==', currentDebt.id).get(),
+        currentDebt.transactionId
+          ? db.collection('transactions').doc(currentDebt.transactionId).get()
+          : Promise.resolve(null)
+      ]);
+      byDebtId.forEach(d => { linkedTx[d.id] = d.data(); });
+      if (byTxId && byTxId.exists) linkedTx[byTxId.id] = byTxId.data();
+      const linkedList = Object.entries(linkedTx)
+        .filter(([, t]) => !t.isDebtSettlement)
+        .sort((a, b) => String(a[1].date || '').localeCompare(String(b[1].date || '')));
+
+      // توزيع مبلغ التسوية على بنود الدين بنسبة قيمتها في الإيصال الأصلي (مش كله على أول بند)
+      const parts = String(currentDebt.paymentItem || '').split('+').map(s => s.trim()).filter(Boolean);
+      const orig  = linkedList.length ? linkedList[0][1] : null;
+      const netOf = name => {
+        const pi = orig && Array.isArray(orig.paymentItems) ? orig.paymentItems.find(p => (p.item || '').trim() === name) : null;
+        return pi ? (pi.netPrice != null ? Number(pi.netPrice) : Number(pi.price) || 0) : 0;
+      };
+      let settleItems;
+      const netSum = parts.reduce((s, p) => s + netOf(p), 0);
+      if (parts.length > 1) {
+        let used = 0;
+        settleItems = parts.map((p, i) => {
+          const share = i === parts.length - 1
+            ? Math.round((amount - used) * 100) / 100
+            : Math.round(amount * (netSum > 0 ? netOf(p) / netSum : 1 / parts.length) * 100) / 100;
+          used += share;
+          return { item: p, price: share, discount: 0, netPrice: share };
+        });
+      } else {
+        settleItems = [{ item: currentDebt.paymentItem, price: amount, discount: 0, netPrice: amount }];
+      }
+
+      const settleRef = db.collection('transactions').doc();
+      const allocations = [];
+      let left = amount;
+      const batch = db.batch();
+      linkedList.forEach(([id, t]) => {
+        if (left <= 0) return;
+        const td = Number(t.debt) || 0;
+        if (td <= 0) return;
+        const take = Math.min(td, left);
+        left = Math.round((left - take) * 100) / 100;
+        const nd = Math.round((td - take) * 100) / 100;
+        allocations.push({ id, amount: take });
+        batch.update(db.collection('transactions').doc(id), { debt: nd, hasDebt: nd > 0 });
+      });
+
+      // تحديث سجل الدين + إيصال التسوية + الإيصالات الأصلية — كلهم مع بعض أو ولا حاجة
+      batch.update(debtRef, {
         paid:        newPaid,
         remaining:   newRemaining,
         status:      isFullyPaid ? 'settled' : 'partial',
@@ -453,15 +533,15 @@
       });
 
       // تسوية: لا تُحسب كمستحقات جديدة (totalDue=0) — المبلغ المدفوع فقط
-      await db.collection('transactions').add({
+      batch.set(settleRef, {
         schoolId,
         schoolName: school?.name || '',
         studentName: currentDebt.studentName,
         stage: currentDebt.stage,
-        stageName: STAGES[currentDebt.stage]?.labelAr || (typeof CARDIFF_STAGES !== 'undefined' && CARDIFF_STAGES[currentDebt.stage]?.labelAr) || currentDebt.stage,
+        stageName: getSchoolStages(schoolId)[currentDebt.stage]?.labelAr || (typeof CARDIFF_STAGES !== 'undefined' && CARDIFF_STAGES[currentDebt.stage]?.labelAr) || currentDebt.stage,
         grade: currentDebt.grade,
         paymentItem: currentDebt.paymentItem,
-        paymentItems: [{ item: currentDebt.paymentItem, price: amount, discount: 0, netPrice: amount }],
+        paymentItems: settleItems,
         amount,
         totalDue: 0,
         debt: 0,
@@ -473,13 +553,13 @@
         notes: `تسوية مديونية${notes ? ' - ' + notes : ''}`,
         isDebtSettlement: true,
         originalDebtId: currentDebt.id,
+        settledTxAllocations: allocations,
         settlementOfRemaining: currentDebt.remaining,
         createdBy: session.email,
         createdAt: firebase.firestore.FieldValue.serverTimestamp(),
-        year: new Date().getFullYear(),
-        month: new Date().getMonth() + 1,
-        academicYear: getAcademicYear(today)
+        ...txDateFields(today)
       });
+      await batch.commit();
 
       closeSettleModal();
       showGlobalAlert(
@@ -520,6 +600,53 @@
     setTimeout(() => div.remove(), 4000);
   }
 
+  // =============== مزامنة debt في الإيصالات مع المتبقي الفعلي ===============
+  // قبل الإصلاح: التسوية كانت بتقلل الدين بس، والإيصال الأصلي فضل مكتوب عليه المديونية القديمة.
+  async function repairTxDebts() {
+    if (!confirm('هيتم مراجعة الإيصالات اللي عليها مديونية، وأي إيصال مكتوب عليه مديونية أكبر من المتبقي الفعلي في سجل الدين هيتصلّح.\n\nتكمل؟')) return;
+    try {
+      const [txSnap, debtSnap] = await Promise.all([
+        db.collection('transactions').where('schoolId', '==', schoolId).where('hasDebt', '==', true).get(),
+        db.collection('debts').where('schoolId', '==', schoolId).get()
+      ]);
+      const debts = {};
+      debtSnap.forEach(d => { debts[d.id] = { id: d.id, ...d.data(), txIds: [] }; });
+      const byTxId = {};
+      Object.values(debts).forEach(d => { if (d.transactionId) byTxId[d.transactionId] = d; });
+      const txs = txSnap.docs.map(d => ({ id: d.id, ...d.data() }));
+      txs.forEach(t => {
+        const d = (t.debtId && debts[t.debtId]) || byTxId[t.id];
+        if (d) { t._debt = d; d.txIds.push(t.id); }
+      });
+      const fixes = [];
+      const review = [];
+      txs.forEach(t => {
+        const d = t._debt;
+        const hasRefunds = Array.isArray(t.refunds) && t.refunds.length > 0;
+        // مديونية عملها الاسترداد على إيصال كان مدفوع بالكامل (مالوش سجل دين) — مش مديونية حقيقية
+        if (!d) { if (hasRefunds && (Number(t.debt) || 0) > 0) fixes.push({ id: t.id, debt: 0 }); return; }
+        if (hasRefunds) review.push(`${t.studentName} — ${t.paymentItem} — متبقي ${d.remaining}`);
+        const cur = Number(t.debt) || 0;
+        // دين على إيصال واحد: المديونية = المتبقي. دين مدموج: لو المتبقي صفر يبقى كله اتسدد.
+        const target = d.txIds.length === 1 ? Math.min(cur, Number(d.remaining) || 0)
+                     : ((Number(d.remaining) || 0) <= 0 ? 0 : cur);
+        if (target < cur) fixes.push({ id: t.id, debt: target });
+      });
+      const reviewMsg = review.length
+        ? `\n\nراجع المديونيات دي بإيدك (الإيصال عليه استرداد، وممكن الاسترداد يكون غيّر المتبقي):\n- ${review.slice(0, 30).join('\n- ')}${review.length > 30 ? '\n...' : ''}`
+        : '';
+      if (!fixes.length) { alert('كل الإيصالات متزامنة — مفيش حاجة تتصلّح' + reviewMsg); return; }
+      for (let i = 0; i < fixes.length; i += 400) {
+        const batch = db.batch();
+        fixes.slice(i, i + 400).forEach(f => batch.update(db.collection('transactions').doc(f.id), { debt: f.debt, hasDebt: f.debt > 0 }));
+        await batch.commit();
+      }
+      alert(`✓ اتصلّح ${fixes.length} إيصال` + reviewMsg);
+    } catch (e) {
+      alert('خطأ في المزامنة: ' + e.message);
+    }
+  }
+
   // =============== EXPORT PDF ===============
   function exportDebtsPDF() {
     const school = SESSION.getSchool();
@@ -528,13 +655,13 @@
       const isSettled = (d.remaining||0) <= 0;
       return `<tr>
         <td>${i+1}</td>
-        <td>${d.studentName}</td>
-        <td>${d.grade||''}</td>
-        <td>${d.paymentItem}</td>
+        <td>${escapeHtml(d.studentName)}</td>
+        <td>${escapeHtml(d.grade||'')}</td>
+        <td>${escapeHtml(d.paymentItem)}</td>
         <td>${formatCurrency(d.totalDue||0)}</td>
         <td style="color:#27ae60;font-weight:700">${formatCurrency(d.paid||0)}</td>
         <td style="color:${isSettled?'#27ae60':'#c0392b'};font-weight:800">${isSettled?'مسدد':formatCurrency(d.remaining)}</td>
-        <td>${d.date||'—'}</td>
+        <td>${escapeHtml(d.date||'—')}</td>
         <td style="color:${isSettled?'#27ae60':'#856404'}">${isSettled?' مسددة':' متبقية'}</td>
       </tr>`;
     }).join('');
@@ -561,7 +688,7 @@
         <img src="${school?.logo||''}" width="52" height="52" style="object-fit:contain;border-radius:8px" onerror="this.style.display='none'" />
         <div>
           <div class="school-name">${school?.name||'النظام'}</div>
-          <div class="report-info">تقرير المديونيات — السنة الدراسية ${ACADEMIC_YEAR}</div>
+          <div class="report-info">تقرير المديونيات — ${yearLabel()}</div>
           <div class="report-info">تاريخ الطباعة: ${new Date().toLocaleDateString('ar-EG')} | بواسطة: ${session.email}</div>
         </div>
       </div>
@@ -608,7 +735,7 @@
     // Title
     ws.mergeCells('A1:I1');
     const r1 = ws.getRow(1); r1.height = 32;
-    r1.getCell(1).value = `تقرير المديونيات — ${school?.name||''} — السنة الدراسية ${ACADEMIC_YEAR}`;
+    r1.getCell(1).value = `تقرير المديونيات — ${school?.name||''} — ${yearLabel()}`;
     r1.getCell(1).style = S(C_TTL, true, 15, 'C00000');
 
     // Info

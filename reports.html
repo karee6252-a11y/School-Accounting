@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, viewport-fit=cover" />
   <title>التقارير - نظام المحاسبة</title>
-  <link rel="stylesheet" href="styles.css?v=2.6" />
+  <link rel="stylesheet" href="styles.css?v=3.0" />
   <style>
     .export-btn-group { display:flex; gap:0.5rem; flex-wrap:wrap; }
     .filter-section { background:var(--card-bg); border-radius:var(--radius); padding:1.25rem; border:1px solid var(--border); margin-bottom:1rem; }
@@ -99,7 +99,7 @@
 <script src="https://www.gstatic.com/firebasejs/9.22.0/firebase-app-compat.js"></script>
 <script src="https://www.gstatic.com/firebasejs/9.22.0/firebase-auth-compat.js"></script>
 <script src="https://www.gstatic.com/firebasejs/9.22.0/firebase-firestore-compat.js"></script>
-<script src="firebase-config.js?v=3.8"></script>
+<script src="firebase-config.js?v=3.9"></script>
 <script src="layout.js?v=2.7"></script>
 <script src="/pwa.js?v=8"></script>
 <script src="https://cdn.jsdelivr.net/npm/exceljs@4.4.0/dist/exceljs.min.js"></script>
@@ -280,7 +280,7 @@
       currentData.sort((a,b) => (b.date > a.date ? 1 : b.date < a.date ? -1 : 0));
       syncStagesFromData(discoveredRows);
       renderTable();
-    } catch(err) { tbody.innerHTML = `<tr><td colspan="10"><div class="alert alert-error">خطأ: ${err.message}</div><tr></tr>`; }
+    } catch(err) { tbody.innerHTML = `<tr><td colspan="10"><div class="alert alert-error">خطأ: ${escapeHtml(err.message)}</div></td></tr>`; }
   }
 
   function renderTable() {
@@ -319,18 +319,18 @@
         const tr = document.createElement('tr');
         tr.innerHTML = `
           <td class="text-muted text-sm">${i+1}</td>
-          <td>${d.date}</td>
-          <td class="col-daily col-name"><strong>${d.studentName}</strong></td>
-          <td><span class="badge badge-primary">${d.stageName || d.stage}</span></td>
-          <td>${d.grade}</td>
-          <td>${displayItem}</td>
+          <td>${escapeHtml(d.date)}</td>
+          <td class="col-daily col-name"><strong>${escapeHtml(d.studentName)}</strong></td>
+          <td><span class="badge badge-primary">${escapeHtml(d.stageName || d.stage)}</span></td>
+          <td>${escapeHtml(d.grade)}</td>
+          <td>${escapeHtml(displayItem)}</td>
           <td class="text-bold text-primary">${formatCurrency(displayAmount)}</td>
           <td class="col-daily" style="color:#c0392b;font-weight:700">${d.debt>0?formatCurrency(d.debt):'-'}</td>
-          <td>${d.paymentTypeName || d.paymentType}</td>
-          <td class="text-sm text-muted">${d.receiptNumber}</td>
-          <td class="text-sm text-muted">${d.notes || '-'}</td>
+          <td>${escapeHtml(d.paymentTypeName || d.paymentType)}</td>
+          <td class="text-sm text-muted">${escapeHtml(d.receiptNumber)}</td>
+          <td class="text-sm text-muted">${escapeHtml(d.notes || '-')}</td>
           <td class="no-print">
-            <button onclick="openEditTxModal('${d.id}')" style="padding:3px 10px;font-size:0.75rem;font-weight:700;color:var(--primary);background:none;border:1.5px solid var(--primary);border-radius:6px;cursor:pointer;font-family:Cairo,sans-serif;white-space:nowrap">✏ تعديل</button>
+            <button onclick="openEditTxModal('${escapeHtml(d.id)}')" style="padding:3px 10px;font-size:0.75rem;font-weight:700;color:var(--primary);background:none;border:1.5px solid var(--primary);border-radius:6px;cursor:pointer;font-family:Cairo,sans-serif;white-space:nowrap">✏ تعديل</button>
           </td>
         `;
         tbody.appendChild(tr);
@@ -355,6 +355,25 @@
     document.getElementById('summaryPeriod').textContent = `${periodLabels[currentPeriod]} - من ${from} الى ${to}`;
   }
 
+
+  // كل صفوف المدرسة + أي صف ظاهر في الداتا (بالترتيب) — صف من غير اسم بيتجمع تحت "غير محدد"
+  function reportGradesList(rows) {
+    const out = [];
+    Object.values(getReportStages()).forEach(s => (s.grades || []).forEach(g => { if (!out.includes(g)) out.push(g); }));
+    (rows || []).forEach(d => { const g = d.grade || 'غير محدد'; if (!out.includes(g)) out.push(g); });
+    return out;
+  }
+
+  // أيام الفترة الأسبوعية بالتاريخ الفعلي (7 أيام — من غير ما الجمعة والسبت يضيعوا)
+  function weekDaysOf(from) {
+    const out = [];
+    const start = new Date(from + 'T00:00:00');
+    for (let i = 0; i < 7; i++) {
+      const dt = new Date(start); dt.setDate(start.getDate() + i);
+      out.push({ date: localDateStr(dt), name: DAY_NAMES_AR_BY_JS[dt.getDay()] });
+    }
+    return out;
+  }
 
   function mapAmounts(d) {
     const paidAmount = d.amount || 0;
@@ -626,7 +645,7 @@
     const periodLabels = { daily:'يومي', weekly:'اسبوعي', monthly:'شهري', custom:'مخصص' };
     const schoolName = school?.name || 'المدرسة';
     const YEAR = ACADEMIC_YEAR;
-    const GRADES_LIST = ['Pre-KG','KG1','KG2','Grade 1','Grade 2','Grade 3','Grade 4','Grade 5','Grade 6','Prep 1','Prep 2','Prep 3'];
+    const GRADES_LIST = reportGradesList(currentData);
 
     const rawPrimary = (school?.primaryColor || '#1E2D5A').replace('#','');
     const rawSecond  = (school?.secondaryColor|| '#4A6FA5').replace('#','');
@@ -760,7 +779,8 @@
         TOTBG, [['A','C']]);
       [4,5,6,7,8,9,10].forEach(ci => numFmt(tr.getCell(ci)));
 
-      const revTotal = totals.fees + totals.file + totals.other + totals.uni + totals.app + totals.bus - totals.disc;
+      // المبالغ في الأعمدة = المدفوع فعلاً بعد الخصم — عمود الخصم للعرض بس ومش بيتطرح تاني
+      const revTotal = totals.fees + totals.file + totals.other + totals.uni + totals.app + totals.bus;
       const rr = ws.addRow(['إجمالي إيرادات اليوم', '', '', '', '', '', '', '', '', '', revTotal, '', '']);
       ws.mergeCells(`A${rr.number}:J${rr.number}`);
       ws.mergeCells(`K${rr.number}:${MCOL}${rr.number}`);
@@ -864,27 +884,21 @@
         ['م','اليوم','','','التاريخ','مصروفات دراسية','خصم','فايل','إيرادات أخرى','يونيفورم','باص','أبليكيشن','إجمالي الإيرادات','تراكمي',''],
         SEC, [['B','D'],['N','O']]);
 
+      const WEEK_DAYS = weekDaysOf(from);
       const dayMap = {};
-      DAYS_AR_W.forEach(d => dayMap[d] = { fees:0,disc:0,file:0,other:0,uni:0,bus:0,app:0, date:'' });
-      const DAY_MAP_IDX = SCHOOL_DAY_IDX;
+      WEEK_DAYS.forEach(w => dayMap[w.date] = { fees:0,disc:0,file:0,other:0,uni:0,bus:0,app:0, date:w.date });
       currentData.forEach(d => {
-        const dDate = new Date(d.date + 'T00:00:00');
-        const jsDay = dDate.getDay();
-        const idx = DAY_MAP_IDX[jsDay];
-        if (idx === undefined) return; // الجمعة والسبت إجازة
-        const dayAr = DAYS_AR_W[idx];
-        if (dayMap[dayAr] !== undefined) {
-          const m = mapAmounts(d);
-          Object.keys(m).forEach(k => { if(dayMap[dayAr][k] !== undefined) dayMap[dayAr][k] += m[k]; });
-          if (!dayMap[dayAr].date) dayMap[dayAr].date = d.date;
-        }
+        if (!dayMap[d.date]) return;
+        const m = mapAmounts(d);
+        Object.keys(m).forEach(k => { if(dayMap[d.date][k] !== undefined) dayMap[d.date][k] += m[k]; });
       });
 
       const wkTotals = {fees:0,disc:0,file:0,other:0,uni:0,bus:0,app:0};
       let cumulative = 0;
-      DAYS_AR_W.forEach((day, i) => {
-        const dm = dayMap[day];
-        const dayTotal = dm.fees + dm.file + dm.other + dm.uni + dm.bus + dm.app - dm.disc;
+      WEEK_DAYS.forEach((w, i) => {
+        const day = w.name;
+        const dm = dayMap[w.date];
+        const dayTotal = dm.fees + dm.file + dm.other + dm.uni + dm.bus + dm.app;
         cumulative += dayTotal;
         Object.keys(wkTotals).forEach(k => wkTotals[k] += dm[k]);
         const r = dataRow(ws,
@@ -898,7 +912,7 @@
         [6,7,8,9,10,11,12,13,14].forEach(ci => { if(r.getCell(ci).value) numFmt(r.getCell(ci)); });
       });
 
-      const wkTotal = wkTotals.fees+wkTotals.file+wkTotals.other+wkTotals.uni+wkTotals.bus+wkTotals.app - wkTotals.disc;
+      const wkTotal = wkTotals.fees+wkTotals.file+wkTotals.other+wkTotals.uni+wkTotals.bus+wkTotals.app;
       const tr = totalRow(ws,
         ['الإجمالي','','','','',
          wkTotals.fees, wkTotals.disc, wkTotals.file,
@@ -913,20 +927,16 @@
       hdrRow(ws, ['م','اليوم','','','التاريخ','إجمالي المصروفات','','','','','','','','','',''], SEC, [['B','D'],['F','P']]);
 
       const expByDay = {};
-      DAYS_AR_W.forEach(d => expByDay[d] = 0);
+      WEEK_DAYS.forEach(w => expByDay[w.date] = 0);
       expensesData.forEach(e => {
-        const di = new Date(e.date+'T00:00:00').getDay();
-        const idx = DAY_MAP_IDX[di];
-        if (idx === undefined) return;
-        const dayAr = DAYS_AR_W[idx];
-        if (expByDay[dayAr] !== undefined) expByDay[dayAr] += e.amount || 0;
+        if (expByDay[e.date] !== undefined) expByDay[e.date] += e.amount || 0;
       });
 
       let expGrandTotal = 0;
-      DAYS_AR_W.forEach((day,i) => {
-        const amt = expByDay[day] || 0;
+      WEEK_DAYS.forEach((w,i) => {
+        const amt = expByDay[w.date] || 0;
         expGrandTotal += amt;
-        const r = dataRow(ws, [i+1, day,'','','', amt||'','','','','','','','','','',''], i%2===1);
+        const r = dataRow(ws, [i+1, w.name,'','', w.date, amt||'','','','','','','','','','',''], i%2===1);
         ws.mergeCells(`B${r.number}:D${r.number}`);
         ws.mergeCells(`F${r.number}:P${r.number}`);
         if (r.getCell(6).value) numFmt(r.getCell(6));
@@ -944,8 +954,7 @@
 
       const gradeFeesByGrade = {};
       currentData.forEach(d => {
-        if (!gradeFeesByGrade[d.grade]) gradeFeesByGrade[d.grade] = 0;
-        gradeFeesByGrade[d.grade] += mapAmounts(d).fees || 0;
+        gradeFeesByGrade[d.grade || 'غير محدد'] = (gradeFeesByGrade[d.grade || 'غير محدد'] || 0) + (mapAmounts(d).fees || 0);
       });
 
       let stageCollected = 0;
@@ -1080,7 +1089,7 @@
       weeks.forEach((wk,i) => {
         const wkData = weekBuckets[wk] || {};
         const wkExp = expWeekBuckets[wk] || 0;
-        const wkRev = (wkData.fees||0)+(wkData.file||0)+(wkData.other||0)+(wkData.uni||0)+(wkData.bus||0)+(wkData.app||0)-(wkData.disc||0);
+        const wkRev = (wkData.fees||0)+(wkData.file||0)+(wkData.other||0)+(wkData.uni||0)+(wkData.bus||0)+(wkData.app||0);
         Object.keys(monthTotals).forEach(k => monthTotals[k] += wkData[k]||0);
         monthExpTotal += wkExp;
         const r = dataRow(ws,
@@ -1090,7 +1099,7 @@
         [3,4,5,6,7,8,9,10,11].forEach(ci => { if(r.getCell(ci).value) numFmt(r.getCell(ci)); });
       });
 
-      const monthRevTotal = monthTotals.fees+monthTotals.file+monthTotals.other+monthTotals.uni+monthTotals.bus+monthTotals.app - monthTotals.disc;
+      const monthRevTotal = monthTotals.fees+monthTotals.file+monthTotals.other+monthTotals.uni+monthTotals.bus+monthTotals.app;
       const mtr = totalRow(ws,
         ['إجمالي الشهر','',
          monthTotals.fees, monthTotals.disc, monthTotals.file,
@@ -1108,8 +1117,8 @@
 
       const gradeTotalsM = {};
       currentData.forEach(d => {
-        if (!gradeTotalsM[d.grade]) gradeTotalsM[d.grade] = 0;
-        gradeTotalsM[d.grade] += mapAmounts(d).fees || 0;
+        const gk = d.grade || 'غير محدد';
+        gradeTotalsM[gk] = (gradeTotalsM[gk] || 0) + (mapAmounts(d).fees || 0);
       });
       let totalCollected = 0;
       GRADES_LIST.forEach((grade,i) => {
@@ -1231,8 +1240,8 @@
     // ── بناء HTML مؤقت ونرسمه بـ html2canvas ──
     function buildTable(headers, rows, foot) {
       const headHtml = `<tr>${headers.map(h=>`<th>${h}</th>`).join('')}</tr>`;
-      const bodyHtml = rows.map((r,i)=>`<tr class="${i%2===1?'alt':''}">${r.map(c=>`<td>${c??'-'}</td>`).join('')}</tr>`).join('');
-      const footHtml = foot ? `<tfoot><tr>${foot.map(c=>`<td>${c??''}</td>`).join('')}</tr></tfoot>` : '';
+      const bodyHtml = rows.map((r,i)=>`<tr class="${i%2===1?'alt':''}">${r.map(c=>`<td>${escapeHtml(c??'-')}</td>`).join('')}</tr>`).join('');
+      const footHtml = foot ? `<tfoot><tr>${foot.map(c=>`<td>${escapeHtml(c??'')}</td>`).join('')}</tr></tfoot>` : '';
       return `<table>${headHtml}<tbody>${bodyHtml}</tbody>${footHtml}</table>`;
     }
 
@@ -1280,21 +1289,18 @@
         ], null));
 
     } else if (currentPeriod === 'weekly') {
-      const DAYS_AR = DAYS_AR_W;
-      const DAY_MAP = SCHOOL_DAY_IDX;
+      const WEEK_DAYS = weekDaysOf(from);
       const dayMap = {};
-      DAYS_AR.forEach(d => dayMap[d]={fees:0,file:0,uni:0,bus:0,app:0,other:0,date:''});
+      WEEK_DAYS.forEach(w => dayMap[w.date]={fees:0,file:0,uni:0,bus:0,app:0,other:0,date:w.date});
       currentData.forEach(d => {
-        const idx = DAY_MAP[new Date(d.date+'T00:00:00').getDay()];
-        if (idx===undefined) return;
-        const day = DAYS_AR[idx];
+        if (!dayMap[d.date]) return;
         const m = mapAmounts(d);
-        Object.keys(m).forEach(k => { if(dayMap[day][k]!==undefined) dayMap[day][k]+=m[k]; });
-        if (!dayMap[day].date) dayMap[day].date = d.date;
+        Object.keys(m).forEach(k => { if(dayMap[d.date][k]!==undefined) dayMap[d.date][k]+=m[k]; });
       });
       const wkT={fees:0,file:0,uni:0,bus:0,app:0,other:0}; let cum=0;
-      const wkRows = DAYS_AR.map((day,i)=>{
-        const dm=dayMap[day]; const dt=dm.fees+dm.file+dm.uni+dm.bus+dm.app+(dm.other||0);
+      const wkRows = WEEK_DAYS.map((w,i)=>{
+        const day=w.name;
+        const dm=dayMap[w.date]; const dt=dm.fees+dm.file+dm.uni+dm.bus+dm.app+(dm.other||0);
         cum+=dt; Object.keys(wkT).forEach(k=>wkT[k]+=dm[k]||0);
         return [i+1,day,dm.date||'-',dm.fees||'-',dm.file||'-',dm.uni||'-',dm.bus||'-',dm.app||'-',dm.other||'-',dt?formatCurrency(dt):'-',formatCurrency(cum)];
       });
@@ -1304,9 +1310,9 @@
           wkRows, ['الإجمالي','','',wkT.fees||'-',wkT.file||'-',wkT.uni||'-',wkT.bus||'-',wkT.app||'-',wkT.other||'-',formatCurrency(wkTotal),'']));
 
       const gradeFees={};
-      currentData.forEach(d=>{ const m=mapAmounts(d); gradeFees[d.grade]=(gradeFees[d.grade]||0)+(m.fees||0); });
+      currentData.forEach(d=>{ const m=mapAmounts(d); gradeFees[d.grade||'غير محدد']=(gradeFees[d.grade||'غير محدد']||0)+(m.fees||0); });
       let st2=0;
-      const GRADES=['Pre-KG','KG1','KG2','Grade 1','Grade 2','Grade 3','Grade 4','Grade 5','Grade 6','Prep 1','Prep 2','Prep 3'];
+      const GRADES=reportGradesList(currentData);
       const gradeRows=GRADES.map((g,i)=>{ const c=gradeFees[g]||0; st2+=c; return [i+1,g,'-',c?formatCurrency(c):'-','-','-']; });
       sectionsHtml += buildSection('② تحصيل المراحل الأسبوعي',
         buildTable(['#','المرحلة','المديونية السابقة','المحصل (مصروفات)','خصومات','ملاحظات'],
@@ -1315,7 +1321,7 @@
     } else {
       const weekBuckets={};
       currentData.forEach(d=>{
-        const wk=`الأسبوع ${Math.ceil(new Date(d.date+'T00:00:00').getDate()/7)}`;
+        const wk=`الأسبوع ${Math.min(4, Math.ceil(new Date(d.date+'T00:00:00').getDate()/7))}`;
         if(!weekBuckets[wk]) weekBuckets[wk]={fees:0,disc:0,file:0,uni:0,bus:0,app:0,other:0};
         const m=mapAmounts(d);
         Object.keys(m).forEach(k=>{ if(weekBuckets[wk][k]!==undefined) weekBuckets[wk][k]+=m[k]; });
@@ -1331,8 +1337,8 @@
         buildTable(['#','الأسبوع','مصروفات','فايل','يونيفورم','باص','أبليكيشن','إيرادات أخرى','إجمالي الأسبوع'],
           wkRows3, ['الإجمالي','',mT.fees||'-',mT.file||'-',mT.uni||'-',mT.bus||'-',mT.app||'-',mT.other||'-',formatCurrency(mRev)]));
 
-      const GRADES3=['Pre-KG','KG1','KG2','Grade 1','Grade 2','Grade 3','Grade 4','Grade 5','Grade 6','Prep 1','Prep 2','Prep 3'];
-      const gF3={}; currentData.forEach(d=>{ const m=mapAmounts(d); gF3[d.grade]=(gF3[d.grade]||0)+(m.fees||0); });
+      const GRADES3=reportGradesList(currentData);
+      const gF3={}; currentData.forEach(d=>{ const m=mapAmounts(d); gF3[d.grade||'غير محدد']=(gF3[d.grade||'غير محدد']||0)+(m.fees||0); });
       let tc3=0;
       const gRows3=GRADES3.map((g,i)=>{ const c=gF3[g]||0; tc3+=c; return [i+1,g,'-',c?formatCurrency(c):'-','-','']; });
       sectionsHtml += buildSection('② تحصيل المراحل الشهري',
@@ -1644,6 +1650,9 @@
       return 'إيرادات أخرى'; // أي حاجة تانية
     }
 
+    const debtById = {}, debtByTxId = {};
+    allDebts.forEach(d => { debtById[d.id] = d; if (d.transactionId) debtByTxId[d.transactionId] = d; });
+
     Object.values(studentMap).forEach(s => {
       s.payments.sort((a,b) => a.date.localeCompare(b.date));
 
@@ -1701,13 +1710,21 @@
       }
       s.totalPaid = s.payments.reduce((sum, tx) => sum + (tx.amount || 0), 0);
 
-      const studentDebts = allDebts.filter(d =>
-        d.studentName === s.studentName && d.grade === s.grade
-      );
-      s.totalRemaining = studentDebts.reduce((sum, d) => sum + (d.remaining || 0), 0);
-      if (s.totalRemaining === 0) {
-        s.totalRemaining = s.payments.reduce((sum, tx) => sum + (tx.debt || 0), 0);
-      }
+      // المتبقي الحقيقي = سجلات الدين المرتبطة بإيصالات الطالب (بعد التسويات)
+      // + مديونية الإيصالات اللي مالهاش سجل دين خالص (بيانات قديمة)
+      const stuDebtIds = new Set();
+      s.payments.forEach(tx => {
+        if (tx.debtId && debtById[tx.debtId]) stuDebtIds.add(tx.debtId);
+        if (debtByTxId[tx.id]) stuDebtIds.add(debtByTxId[tx.id].id);
+      });
+      allDebts.forEach(d => {
+        if (normalizeName(d.studentName) === normalizeName(s.studentName) && (!s.grade || d.grade === s.grade)) stuDebtIds.add(d.id);
+      });
+      s.totalRemaining = [...stuDebtIds].reduce((sum, id) => sum + (Number(debtById[id]?.remaining) || 0), 0)
+        + s.payments.reduce((sum, tx) => {
+            const linked = (tx.debtId && debtById[tx.debtId]) || debtByTxId[tx.id];
+            return linked || tx.isDebtSettlement ? sum : sum + (Number(tx.debt) || 0);
+          }, 0);
 
       s.totalDiscount = s.payments.reduce((sum, tx) => {
         if (Array.isArray(tx.paymentItems)) {
@@ -2302,32 +2319,27 @@
 
     try {
       const origSnap = await db.collection('transactions').doc(editingTxId).get();
-      const orig = origSnap.data();
-
-      let totalDue;
-      if (orig.totalDue && orig.totalDue > 0) {
-        totalDue = orig.totalDue;
-      } else if ((orig.debt || 0) > 0) {
-        totalDue = (orig.amount || 0) + (orig.debt || 0);
-      } else {
-        totalDue = amount;
+      const orig = { ...origSnap.data(), schoolId: origSnap.data().schoolId || schoolId };
+      if (orig.isDebtSettlement && amount !== (Number(orig.amount) || 0)) {
+        throw new Error('مبلغ إيصال التسوية مش بيتعدل من هنا — احذف التسوية واعملها تاني من صفحة المديونيات');
       }
-      const newDebt = Math.max(0, totalDue - amount);
-      const hadDebt = orig.debt || 0;
+      const maxAllowed = (Number(orig.amount) || 0) + (Number(orig.debt) || 0);
+      if (!orig.isDebtSettlement && amount > maxAllowed + 0.001) {
+        throw new Error(`المبلغ أكبر من المستحق على الإيصال (${formatCurrency(maxAllowed)})`);
+      }
 
-      let updatedPaymentItems = orig.paymentItems || null;
+      // المديونية بتتحرك بفرق المبلغ بس — التسويات والاستردادات اللي قبل كده ما بتضيعش
+      const { debt: newDebt, debtId } = orig.isDebtSettlement
+        ? { debt: 0, debtId: null }
+        : await applyTxAmountChangeToDebt(editingTxId, orig, amount, { studentName, grade, paymentItem, date });
+
+      // paymentItems: نحافظ على الأسعار والخصومات — txItemAmounts بتوزّع المدفوع عليهم بالنسبة
+      let updatedPaymentItems = null;
       if (paymentItem !== orig.paymentItem) {
         const parts = paymentItem.split('+').map(s => s.trim()).filter(Boolean);
-        const share = amount / Math.max(parts.length, 1);
+        const base = Number(orig.totalDue) || amount;
+        const share = Math.round(base / Math.max(parts.length, 1) * 100) / 100;
         updatedPaymentItems = parts.map(item => ({ item, price: share, discount: 0, netPrice: share }));
-      } else if (Array.isArray(orig.paymentItems) && orig.paymentItems.length > 0 && amount !== orig.amount) {
-        const totalOrigNet = orig.paymentItems.reduce((s, pi) => s + (Number(pi.netPrice) || Number(pi.price) || 0), 0);
-        if (totalOrigNet > 0) {
-          updatedPaymentItems = orig.paymentItems.map(pi => {
-            const origNet = Number(pi.netPrice) || Number(pi.price) || 0;
-            return { ...pi, netPrice: Math.round(amount * (origNet / totalOrigNet)) };
-          });
-        }
       }
 
       const updateData = {
@@ -2336,63 +2348,15 @@
         paymentItem, receiptNumber, notes,
         debt: newDebt,
         hasDebt: newDebt > 0,
+        ...txDateFields(date),
         editedBy: session.email,
         editedAt: firebase.firestore.FieldValue.serverTimestamp()
       };
+      if (debtId) updateData.debtId = debtId;
       if (updatedPaymentItems) updateData.paymentItems = updatedPaymentItems;
       await db.collection('transactions').doc(editingTxId).update(updateData);
-
-      // مزامنة debts
-      if (newDebt > 0) {
-        const existingDebtSnap = await db.collection('debts')
-          .where('schoolId',    '==', schoolId)
-          .where('studentName', '==', studentName)
-          .where('paymentItem', '==', paymentItem)
-          .get();
-
-        const openDebts = existingDebtSnap.docs.filter(d => (d.data().remaining || 0) > 0);
-
-        if (openDebts.length > 0) {
-          const existingDebt = openDebts[0];
-          const prevData = existingDebt.data();
-          const diff = newDebt - hadDebt;
-          await db.collection('debts').doc(existingDebt.id).update({
-            paid:      Math.max(0, (prevData.paid      || 0) - diff),
-            remaining: Math.max(0, (prevData.remaining || 0) + diff),
-            updatedAt: firebase.firestore.FieldValue.serverTimestamp()
-          });
-        } else {
-          await db.collection('debts').add({
-            schoolId,
-            studentName,
-            grade,
-            stage:       orig.stage       || '',
-            stageName:   orig.stageName   || '',
-            paymentItem,
-            totalDue,
-            paid:        amount,
-            remaining:   newDebt,
-            date,
-            hasDebt:     true,
-            createdAt:   firebase.firestore.FieldValue.serverTimestamp(),
-            updatedAt:   firebase.firestore.FieldValue.serverTimestamp(),
-            sourceEditedTx: editingTxId
-          });
-        }
-      } else if (hadDebt > 0 && newDebt === 0) {
-        const existingDebtSnap = await db.collection('debts')
-          .where('schoolId',    '==', schoolId)
-          .where('studentName', '==', studentName)
-          .where('paymentItem', '==', paymentItem)
-          .get();
-        const openDebts = existingDebtSnap.docs.filter(d => (d.data().remaining || 0) > 0);
-        if (openDebts.length > 0) {
-          await db.collection('debts').doc(openDebts[0].id).update({
-            remaining: 0,
-            paid: totalDue,
-            updatedAt: firebase.firestore.FieldValue.serverTimestamp()
-          });
-        }
+      if (debtId && studentName !== orig.studentName) {
+        await db.collection('debts').doc(debtId).update({ studentName, grade, updatedAt: firebase.firestore.FieldValue.serverTimestamp() });
       }
 
       // تحديث currentData في الذاكرة
@@ -2400,7 +2364,8 @@
       if (idx !== -1) {
         currentData[idx] = { ...currentData[idx], studentName, grade, date, amount, paymentType,
           paymentTypeName: PAYMENT_TYPES.find(p => p.value === paymentType)?.label || paymentType,
-          paymentItem, receiptNumber, notes, debt: newDebt, hasDebt: newDebt > 0 };
+          paymentItem, receiptNumber, notes, debt: newDebt, hasDebt: newDebt > 0, ...txDateFields(date),
+          ...(updatedPaymentItems ? { paymentItems: updatedPaymentItems } : {}) };
       }
 
       closeEditTxModal();

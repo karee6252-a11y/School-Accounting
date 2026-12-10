@@ -600,6 +600,12 @@ function getUniformPriceBand(grade, stage) {
 }
 
 function getUniformPackagePrice(stage, grade) {
+  // كارديف: نفس سعر اليونيفورم اللي في صفحة التحصيل (CARDIFF_STAGES)
+  if ((stage === 'international' || stage === 'semi_international') && typeof CARDIFF_STAGES !== 'undefined' && CARDIFF_STAGES[stage]) {
+    const cs = CARDIFF_STAGES[stage];
+    if (typeof cs.uniformByGrade === 'function') return cs.uniformByGrade(grade);
+    if (cs.otherPrices && cs.otherPrices['يونيفورم'] != null) return cs.otherPrices['يونيفورم'];
+  }
   if (stage && UNIFORM_PACKAGE_PRICES[stage] != null) return UNIFORM_PACKAGE_PRICES[stage];
   const g = grade || '';
   if (g === 'Pre-KG') return 4000;
@@ -735,13 +741,18 @@ function txItemAmounts(tx) {
 
   let items;
   if (Array.isArray(tx.paymentItems) && tx.paymentItems.length) {
-    items = tx.paymentItems.map(pi => {
+    items = [];
+    tx.paymentItems.forEach(pi => {
+      let name, net;
       if (pi && typeof pi === 'object') {
         const price = Number(pi.price) || 0, disc = Number(pi.discount) || 0;
-        const net = pi.netPrice != null ? Number(pi.netPrice) || 0 : price * (1 - disc / 100);
-        return { item: canonicalItemName(pi.item), net };
-      }
-      return { item: canonicalItemName(pi), net: 0 };
+        net = pi.netPrice != null ? Number(pi.netPrice) || 0 : price * (1 - disc / 100);
+        name = pi.item;
+      } else { name = pi; net = 0; }
+      // بند مدموج "قسط 1 + يونيفورم" (زي إيصالات التسوية القديمة) — يتقسم على أجزائه بالتساوي
+      const parts = String(name || '').split('+').map(s => s.trim()).filter(Boolean);
+      if (parts.length > 1) parts.forEach(p => items.push({ item: canonicalItemName(p), net: net / parts.length }));
+      else items.push({ item: canonicalItemName(name), net });
     });
   } else {
     const parts = String(tx.paymentItem || '').split('+').map(s => s.trim()).filter(Boolean);
@@ -802,9 +813,10 @@ function txItemAmounts(tx) {
 
 /** المدفوع فعلاً في اليونيفورم في الإيصال ده (بعد الاسترداد) */
 function uniformItemAmount(tx) {
-  const rows = txItemAmounts(tx).filter(x => x.item === 'يونيفورم');
-  if (rows.length) return rows.reduce((s, x) => s + x.amount, 0);
-  return Number(tx && tx.amount) || 0;
+  const all = txItemAmounts(tx);
+  let rows = all.filter(x => x.item === 'يونيفورم');
+  if (!rows.length) rows = all.filter(x => itemCategory(x.item) === 'uni');
+  return rows.reduce((s, x) => s + x.amount, 0);
 }
 
 function parseUniformNoteLines(notes) {
@@ -889,12 +901,147 @@ function parseUniformDetailsFromTransaction(tx) {
 // ACADEMIC YEAR
 // ========================================
 function getAcademicYear(dateStr) {
-  const d = new Date(dateStr);
-  const year = d.getFullYear();
-  const month = d.getMonth() + 1;
+  // بنقرا السنة والشهر من النص مباشرة (YYYY-MM-DD) — من غير مشاكل المنطقة الزمنية
+  const m = String(dateStr || '').match(/^(\d{4})-(\d{1,2})/);
+  if (!m) return '';   // تاريخ مش مفهوم (زي "بدون تاريخ") — بدل "NaN/NaN"
+  const year = +m[1];
+  const month = +m[2];
   if (month >= 7) return `${year}/${year + 1}`;
   return `${year - 1}/${year}`;
 }
+
+/** رقم الأسبوع ISO من نص التاريخ YYYY-MM-DD */
+function isoWeekFromDateStr(dateStr) {
+  const m = String(dateStr || '').match(/^(\d{4})-(\d{1,2})-(\d{1,2})/);
+  if (!m) return null;
+  const date = new Date(Date.UTC(+m[1], +m[2] - 1, +m[3]));
+  const dayNum = date.getUTCDay() || 7;
+  date.setUTCDate(date.getUTCDate() + 4 - dayNum);
+  const yearStart = new Date(Date.UTC(date.getUTCFullYear(), 0, 1));
+  return Math.ceil((((date - yearStart) / 86400000) + 1) / 7);
+}
+
+/** الحقول المشتقة من التاريخ — لازم تتحدث مع أي تعديل للتاريخ */
+function txDateFields(dateStr) {
+  const m = String(dateStr || '').match(/^(\d{4})-(\d{1,2})/);
+  return {
+    year: m ? +m[1] : null,
+    month: m ? +m[2] : null,
+    week: isoWeekFromDateStr(dateStr),
+    academicYear: getAcademicYear(dateStr)
+  };
+}
+
+// ========================================
+// المديونيات — دوال مشتركة
+// ========================================
+/** مستند الدين المرتبط بالإيصال (debtId أو transactionId) أو null */
+async function findLinkedDebtRef(txId, tx) {
+  if (tx && tx.debtId) {
+    const ref = db.collection('debts').doc(tx.debtId);
+    const s = await ref.get();
+    if (s.exists) return { ref, data: s.data() };
+  }
+  if (!txId || !tx || !tx.schoolId) return null;
+  const q = await db.collection('debts')
+    .where('schoolId', '==', tx.schoolId)
+    .where('transactionId', '==', txId).get();
+  if (q.empty) return null;
+  return { ref: q.docs[0].ref, data: q.docs[0].data() };
+}
+
+/**
+ * تعديل المبلغ المدفوع في إيصال: بيحرّك المديونية بالفرق بس (مش بيعيد حسابها من totalDue)
+ * عشان التسويات والاستردادات اللي حصلت قبل كده ما تضيعش.
+ * بيرجع { debt, debtId } — القيم اللي تتكتب في الإيصال.
+ */
+async function applyTxAmountChangeToDebt(txId, tx, newAmount, opts = {}) {
+  const oldAmount = Number(tx.amount) || 0;
+  const oldDebt   = Number(tx.debt) || 0;
+  const delta     = Math.round((Number(newAmount) - oldAmount) * 100) / 100;
+  let newDebt     = Math.max(0, Math.round((oldDebt - delta) * 100) / 100);
+  const linked    = await findLinkedDebtRef(txId, tx);
+  if (linked) {
+    const d = linked.data;
+    const remaining = Math.max(0, Math.round(((Number(d.remaining) || 0) - delta) * 100) / 100);
+    if (delta !== 0) {
+      await linked.ref.update({
+        paid: Math.max(0, Math.round(((Number(d.paid) || 0) + delta) * 100) / 100),
+        remaining,
+        updatedAt: firebase.firestore.FieldValue.serverTimestamp()
+      });
+    }
+    // الإيصال ما يقولش إن عليه أكتر من المتبقي فعلاً في مستند الدين
+    newDebt = Math.min(newDebt, remaining);
+    return { debt: newDebt, debtId: linked.ref.id };
+  }
+  if (newDebt > 0) {
+    const ref = await db.collection('debts').add({
+      schoolId: tx.schoolId, studentName: opts.studentName || tx.studentName,
+      grade: opts.grade || tx.grade || '', stage: tx.stage || '', stageName: tx.stageName || '',
+      paymentItem: opts.paymentItem || tx.paymentItem || '',
+      totalDue: Number(tx.totalDue) || (Number(newAmount) + newDebt),
+      paid: Number(newAmount) || 0, remaining: newDebt,
+      transactionId: txId, date: opts.date || tx.date || '',
+      academicYear: getAcademicYear(opts.date || tx.date),
+      createdAt: firebase.firestore.FieldValue.serverTimestamp(),
+      updatedAt: firebase.firestore.FieldValue.serverTimestamp()
+    });
+    return { debt: newDebt, debtId: ref.id };
+  }
+  return { debt: 0, debtId: null };
+}
+
+/**
+ * حذف إيصال مع عكس أثره على المديونيات (نفس منطق صفحة التحصيل):
+ * - إيصال تسوية: المبلغ يرجع للدين وللإيصالات الأصلية
+ * - إيصال عليه دين: الدين يتخصم منه المستحق والمدفوع والمتبقي بتوع الإيصال
+ */
+async function deleteTransactionWithDebtSync(txId) {
+  const txRef = db.collection('transactions').doc(txId);
+  const snap = await txRef.get();
+  if (!snap.exists) return;
+  const tx = snap.data();
+  const batch = db.batch();
+  if (tx.isDebtSettlement) {
+    if (tx.originalDebtId) {
+      const dRef = db.collection('debts').doc(tx.originalDebtId);
+      const dSnap = await dRef.get();
+      if (dSnap.exists) {
+        const dd = dSnap.data(), amt = Number(tx.amount) || 0;
+        batch.update(dRef, {
+          paid: Math.max(0, (Number(dd.paid) || 0) - amt),
+          remaining: (Number(dd.remaining) || 0) + amt,
+          status: 'partial',
+          updatedAt: firebase.firestore.FieldValue.serverTimestamp()
+        });
+      }
+    }
+    for (const a of (tx.settledTxAllocations || [])) {
+      const oRef = db.collection('transactions').doc(a.id);
+      const oSnap = await oRef.get();
+      if (oSnap.exists) {
+        const nd = (Number(oSnap.data().debt) || 0) + (Number(a.amount) || 0);
+        batch.update(oRef, { debt: nd, hasDebt: nd > 0 });
+      }
+    }
+  } else {
+    const linked = await findLinkedDebtRef(txId, tx);
+    if (linked) {
+      const dd = linked.data;
+      const totalDue  = Math.max(0, (Number(dd.totalDue) || 0) - (Number(tx.totalDue) || 0));
+      const paid      = Math.max(0, (Number(dd.paid) || 0) - (Number(tx.amount) || 0));
+      const remaining = Math.min(Math.max(0, (Number(dd.remaining) || 0) - (Number(tx.debt) || 0)), Math.max(0, totalDue - paid));
+      if (totalDue <= 0 && paid <= 0 && remaining <= 0) batch.delete(linked.ref);
+      else batch.update(linked.ref, { totalDue, paid, remaining, updatedAt: firebase.firestore.FieldValue.serverTimestamp() });
+    }
+  }
+  batch.delete(txRef);
+  await batch.commit();
+}
+
+/** أسماء الأيام بالترتيب حسب getDay() (0 = الأحد) */
+const DAY_NAMES_AR_BY_JS = ['الأحد', 'الاثنين', 'الثلاثاء', 'الأربعاء', 'الخميس', 'الجمعة', 'السبت'];
 
 const _currentAcademicYearData = (() => {
   const now = new Date();
@@ -1213,9 +1360,11 @@ async function notifyAdmins(info = {}) {
     });
     if (!subscriptions.length) return;
 
+    // الـ API بيتأكد إن اللي باعت مستخدم مسجّل دخول (توكن Firebase)
+    const idToken = (firebase.auth().currentUser) ? await firebase.auth().currentUser.getIdToken() : '';
     await fetch('/api/notify-admins', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + idToken },
       body: JSON.stringify({ title, body, url, schoolId, subscriptions }),
     });
   } catch (e) {

@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, viewport-fit=cover" />
   <title>تعديل بيانات الطلاب</title>
-  <link rel="stylesheet" href="styles.css?v=2.6" />
+  <link rel="stylesheet" href="styles.css?v=3.0" />
   <style>
     /* ── حالات الصفحة ── */
     #searchSection   { }
@@ -301,7 +301,7 @@
 <script src="https://www.gstatic.com/firebasejs/9.22.0/firebase-app-compat.js"></script>
 <script src="https://www.gstatic.com/firebasejs/9.22.0/firebase-auth-compat.js"></script>
 <script src="https://www.gstatic.com/firebasejs/9.22.0/firebase-firestore-compat.js"></script>
-<script src="firebase-config.js?v=3.8"></script>
+<script src="firebase-config.js?v=3.9"></script>
 <script src="layout.js?v=2.6"></script>
 <script src="/pwa.js?v=8"></script>
 <script>
@@ -378,9 +378,11 @@
     return [...new Set(grades)];
   }
 
-  function stageForGrade(grade) {
+  function stageForGrade(grade, preferStage) {
     const sid = SESSION.get()?.schoolId;
     const stages = (typeof getSchoolStages === 'function') ? getSchoolStages(sid) : STAGES;
+    // كارديف: نفس الصف موجود في International و Semi — نحافظ على مرحلة الطالب الحالية لو فيها الصف
+    if (preferStage && stages?.[preferStage]?.grades?.includes(grade)) return preferStage;
     for (const [id, st] of Object.entries(stages || {})) {
       if (st.grades && st.grades.includes(grade)) return id;
     }
@@ -799,7 +801,8 @@
       if (ageMonths < 0) { ageYears--; ageMonths += 12; }
     }
 
-    const newStage     = stageForGrade(newGrade);
+    const curTxStage   = (currentStudentTx.find(t => (t.academicYear || getAcademicYear(t.date)) === ACADEMIC_YEAR) || currentStudentTx[0])?.stage;
+    const newStage     = stageForGrade(newGrade, curTxStage);
     const newStageName = getStageName(newStage);
 
     showLoading('جاري حفظ البيانات...');
@@ -830,24 +833,29 @@
       currentStudentTx.forEach(tx => {
         const ref = db.collection('transactions').doc(tx.id);
         const upd = {};
+        // الاسم يتغير في كل السنين — الصف والمرحلة في إيصالات السنة الحالية بس (السنين اللي فاتت كان في صف تاني)
+        const isCurrentYear = (tx.academicYear || getAcademicYear(tx.date)) === ACADEMIC_YEAR;
         if (newName  !== tx.studentName) upd.studentName = newName;
-        if (newGrade !== tx.grade)       upd.grade       = newGrade;
-        if (newStage !== tx.stage)     { upd.stage = newStage; upd.stageName = newStageName; }
+        if (isCurrentYear && newGrade !== tx.grade) upd.grade = newGrade;
+        if (isCurrentYear && newStage && newStage !== tx.stage) { upd.stage = newStage; upd.stageName = newStageName; }
         if (Object.keys(upd).length) { upd.updatedAt = firebase.firestore.FieldValue.serverTimestamp(); batch.update(ref, upd); }
       });
 
       currentStudentDebts.forEach(d => {
         const ref = db.collection('debts').doc(d.id);
         const upd = {};
+        const isCurrentYear = (d.academicYear || getAcademicYear(d.date)) === ACADEMIC_YEAR;
         if (newName  !== d.studentName) upd.studentName = newName;
-        if (newGrade !== d.grade)       upd.grade       = newGrade;
+        if (isCurrentYear && newGrade !== d.grade) upd.grade = newGrade;
         if (Object.keys(upd).length) { upd.updatedAt = firebase.firestore.FieldValue.serverTimestamp(); batch.update(ref, upd); }
       });
 
       await batch.commit();
 
       currentStudentAffairs = { ...(currentStudentAffairs || {}), ...affairsData };
-      currentStudentTx    = currentStudentTx.map(tx => ({ ...tx, studentName: newName, grade: newGrade, stage: newStage, stageName: newStageName }));
+      currentStudentTx    = currentStudentTx.map(tx => ((tx.academicYear || getAcademicYear(tx.date)) === ACADEMIC_YEAR)
+        ? ({ ...tx, studentName: newName, grade: newGrade, stage: newStage || tx.stage, stageName: newStage ? newStageName : tx.stageName })
+        : ({ ...tx, studentName: newName }));
       currentStudentDebts = currentStudentDebts.map(d  => ({ ...d,  studentName: newName, grade: newGrade }));
       currentStudentName  = newName;
       currentStudentGrade = newGrade;
@@ -1026,9 +1034,10 @@
     if (!tx) return;
 
     const newDate        = document.getElementById(`tx_date_${txId}`)?.value || tx.date;
-    const newAmount      = Number(document.getElementById(`tx_amount_${txId}`)?.value) || 0;
-    const newTotalDue    = Number(document.getElementById(`tx_totalDue_${txId}`)?.value) || 0;
-    const newDebt        = Number(document.getElementById(`tx_debt_${txId}`)?.value) || 0;
+    const numOr = (id, fb) => { const el = document.getElementById(id); return el && el.value !== '' && !isNaN(Number(el.value)) ? Number(el.value) : fb; };
+    const newAmount      = numOr(`tx_amount_${txId}`, 0);
+    const newTotalDue    = numOr(`tx_totalDue_${txId}`, 0);
+    let   newDebt        = numOr(`tx_debt_${txId}`, 0);
     const newPaymentItem = document.getElementById(`tx_paymentItem_${txId}`)?.value || tx.paymentItem;
     const newPaymentType = document.getElementById(`tx_paymentType_${txId}`)?.value || tx.paymentType;
     const newReceipt     = document.getElementById(`tx_receipt_${txId}`)?.value || tx.receiptNumber;
@@ -1040,16 +1049,48 @@
     if (Array.isArray(tx.paymentItems) && tx.paymentItems.length > 0) {
       newPaymentItems = tx.paymentItems.map((pi, piIdx) => {
         const item     = document.getElementById(`pi_item_${txId}_${piIdx}`)?.value    || pi.item;
-        const price    = Number(document.getElementById(`pi_price_${txId}_${piIdx}`)?.value)  || pi.price;
-        const discount = Number(document.getElementById(`pi_disc_${txId}_${piIdx}`)?.value)   || pi.discount;
-        const netPrice = Number(document.getElementById(`pi_net_${txId}_${piIdx}`)?.value)    || pi.netPrice;
+        const price    = numOr(`pi_price_${txId}_${piIdx}`, pi.price);
+        const discount = Math.min(100, Math.max(0, numOr(`pi_disc_${txId}_${piIdx}`, pi.discount)));
+        const netPrice = numOr(`pi_net_${txId}_${piIdx}`, pi.netPrice);
         return { ...pi, item, price, discount, netPrice };
       });
     }
 
     showLoading('جاري حفظ المعاملة...');
     try {
+      // مزامنة سجل الدين: المبلغ اتغير → الدين يتحرك بالفرق. المديونية اتكتبت بإيدها → المتبقي يتحرك بالفرق
+      let debtIdUpd = null;
+      if (!tx.isDebtSettlement) {
+        const txFull = { ...tx, schoolId: tx.schoolId || schoolId };
+        if (newAmount !== (Number(tx.amount) || 0)) {
+          const r = await applyTxAmountChangeToDebt(txId, txFull, newAmount, { date: newDate, paymentItem: newPaymentItem });
+          newDebt = r.debt; debtIdUpd = r.debtId;
+        } else if (newDebt !== (Number(tx.debt) || 0)) {
+          const linked = await findLinkedDebtRef(txId, txFull);
+          const diff = newDebt - (Number(tx.debt) || 0);
+          if (linked) {
+            await linked.ref.update({
+              remaining: Math.max(0, (Number(linked.data.remaining) || 0) + diff),
+              totalDue:  Math.max(0, (Number(linked.data.totalDue) || 0) + diff),
+              updatedAt: firebase.firestore.FieldValue.serverTimestamp()
+            });
+            debtIdUpd = linked.ref.id;
+          } else if (newDebt > 0) {
+            const ref = await db.collection('debts').add({
+              schoolId: txFull.schoolId, studentName: tx.studentName, grade: tx.grade || '',
+              stage: tx.stage || '', stageName: tx.stageName || '', paymentItem: newPaymentItem,
+              totalDue: newAmount + newDebt, paid: newAmount, remaining: newDebt,
+              transactionId: txId, date: newDate, academicYear: getAcademicYear(newDate),
+              createdAt: firebase.firestore.FieldValue.serverTimestamp(),
+              updatedAt: firebase.firestore.FieldValue.serverTimestamp()
+            });
+            debtIdUpd = ref.id;
+          }
+        }
+      }
       const upd = {
+        ...txDateFields(newDate),
+        ...(debtIdUpd ? { debtId: debtIdUpd } : {}),
         date: newDate, amount: newAmount, totalDue: newTotalDue,
         debt: newDebt, hasDebt: newDebt > 0,
         paymentItem: newPaymentItem, paymentType: newPaymentType,
@@ -1096,7 +1137,10 @@
     if (!_pendingDeleteTxId) return;
     showLoading('جاري الحذف...');
     try {
-      await db.collection('transactions').doc(_pendingDeleteTxId).delete();
+      const delTx = currentStudentTx.find(t => t.id === _pendingDeleteTxId);
+      if (delTx && Array.isArray(delTx.refunds) && delTx.refunds.length &&
+          !confirm('الإيصال ده عليه استرداد مسجّل في المصروفات — مصروف الاسترداد هيفضل موجود. تكمل؟')) return;
+      await deleteTransactionWithDebtSync(_pendingDeleteTxId);
       currentStudentTx = currentStudentTx.filter(t => t.id !== _pendingDeleteTxId);
       buildTxPanel();
       showToast('🗑 تم حذف المعاملة');

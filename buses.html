@@ -11,7 +11,7 @@
   <meta name="apple-mobile-web-app-title" content="School System" />
   <link rel="apple-touch-icon" href="/icons/apple-touch-icon.png" />
 <title>بند الباصات - نظام المحاسبة</title>
-  <link rel="stylesheet" href="styles.css?v=2.6" />
+  <link rel="stylesheet" href="styles.css?v=3.0" />
   <style>
     .bus-section-wrapper {
       background: var(--card-bg);
@@ -826,7 +826,7 @@
 <script src="https://www.gstatic.com/firebasejs/9.22.0/firebase-app-compat.js"></script>
 <script src="https://www.gstatic.com/firebasejs/9.22.0/firebase-auth-compat.js"></script>
 <script src="https://www.gstatic.com/firebasejs/9.22.0/firebase-firestore-compat.js"></script>
-<script src="firebase-config.js?v=3.8"></script>
+<script src="firebase-config.js?v=3.9"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/exceljs/4.3.0/exceljs.min.js"></script>
 <script src="layout.js?v=2.6"></script>
 <script src="/pwa.js?v=8"></script>
@@ -847,10 +847,15 @@
       const doc = await db.collection('custodians').doc(schoolId).get();
       let prev = 0, nw = 0;
       if (doc.exists) { prev = doc.data().prevAmount || 0; nw = doc.data().newAmount || 0; }
-      const snap = await db.collection('expenses').where('schoolId','==',schoolId).get();
-      let totalExp = 0;
-      snap.forEach(d => { totalExp += d.data().amount || 0; });
-      custodianBalance = prev + nw - totalExp;
+      // رصيد الخزنة الفعلي = نفس الرقم اللي في صفحة المصروفات (vaultBalance)
+      if (doc.exists && typeof doc.data().vaultBalance === 'number') {
+        custodianBalance = Math.round(doc.data().vaultBalance * 100) / 100;
+      } else {
+        const snap = await db.collection('expenses').where('schoolId','==',schoolId).get();
+        let totalExp = 0;
+        snap.forEach(d => { totalExp += d.data().amount || 0; });
+        custodianBalance = prev + nw - totalExp;
+      }
 
       // تحديث كروت العهدة
       document.getElementById('busCustPrev').textContent = formatCurrency(prev);
@@ -1247,11 +1252,32 @@
       showDeductAlert('من فضلك ادخل مبلغ صحيح', 'error'); return;
     }
 
-    // عرض فقط — بدون خصم فعلي من العهدة
-    showDeductAlert(`تم التسجيل بنجاح! المبلغ: ${formatCurrency(amount)} — (للعرض فقط، لا يُخصم من العهدة)`, 'success');
-    setTimeout(() => {
-      document.getElementById('busDeductModal').classList.add('hidden');
-    }, 2200);
+    // بيتسجل مصروف حقيقي ويتخصم من الخزنة — نفس اللي بيحصل في صفحة المصروفات
+    const notes = (document.getElementById('deductNotes')?.value || '').trim();
+    const date  = localDateStr();
+    try {
+      const expRef  = db.collection('expenses').doc();
+      const custRef = db.collection('custodians').doc(schoolId);
+      const batch   = db.batch();
+      batch.set(expRef, {
+        schoolId, recipientName: label || 'باصات', date, amount,
+        category: 'other_custom', categoryLabel: 'أخري — ' + (label || 'باصات'), customLabel: label || 'باصات',
+        notes: notes || 'خصم من صفحة الباصات', source: 'buses',
+        createdBy: session.email, createdAt: firebase.firestore.FieldValue.serverTimestamp(),
+        // يوم الشغل من 7 الصبح لـ 7 الصبح (زي صفحة المصروفات)
+        workDayKey: (() => { const c = new Date(); const n = new Date(c); c.setHours(7,0,0,0); if (n < c) c.setDate(c.getDate()-1); return localDateStr(c); })(),
+        year: txDateFields(date).year, month: txDateFields(date).month, week: txDateFields(date).week
+      });
+      batch.set(custRef, { schoolId, vaultBalance: firebase.firestore.FieldValue.increment(-amount) }, { merge: true });
+      await batch.commit();
+      showDeductAlert(`تم تسجيل المصروف وخصمه من الخزنة: ${formatCurrency(amount)}`, 'success');
+      loadCustodianBalance();
+      setTimeout(() => {
+        document.getElementById('busDeductModal').classList.add('hidden');
+      }, 2200);
+    } catch (e) {
+      showDeductAlert('خطأ في الحفظ: ' + e.message, 'error');
+    }
   }
 
   function showDeductAlert(msg, type) {
@@ -1996,7 +2022,7 @@
       const st = paid > 0 ? 'paid' : 'unpaid';
       html += `<tr>
         <td>${i+1}</td>
-        <td style="text-align:right;font-weight:700">${s.studentName||'—'}</td>
+        <td style="text-align:right;font-weight:700">${escapeHtml(s.studentName||'—')}</td>
         <td>${s.grade||'—'}</td>
         <td>${termBadge}</td>
         <td style="font-weight:700;color:#2e7d32">${fmtC(paid)}</td>

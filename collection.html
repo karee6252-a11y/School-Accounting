@@ -11,7 +11,7 @@
   <meta name="apple-mobile-web-app-title" content="School System" />
   <link rel="apple-touch-icon" href="/icons/apple-touch-icon.png" />
 <title>التحصيل اليومي - نظام المحاسبة</title>
-  <link rel="stylesheet" href="styles.css?v=2.7" />
+  <link rel="stylesheet" href="styles.css?v=3.0" />
   <style>
     .payment-item-card { position: relative; cursor: pointer; transition: var(--transition); }
     .payment-item-card.selected { background: var(--accent); border-color: var(--primary); }
@@ -240,7 +240,7 @@
 <script src="https://www.gstatic.com/firebasejs/9.22.0/firebase-app-compat.js"></script>
 <script src="https://www.gstatic.com/firebasejs/9.22.0/firebase-auth-compat.js"></script>
 <script src="https://www.gstatic.com/firebasejs/9.22.0/firebase-firestore-compat.js"></script>
-<script src="firebase-config.js?v=3.8"></script>
+<script src="firebase-config.js?v=3.9"></script>
 <script src="stanford2-students.js?v=1"></script>
 <script src="layout.js?v=2.7"></script>
 <script src="/pwa.js?v=8"></script>
@@ -325,7 +325,7 @@
         // إشعار بصري إن البيانات اتملت من الشئون
         const alertEl = document.getElementById('formAlert');
         alertEl.className = 'alert alert-success';
-        alertEl.innerHTML = `✅ تم جلب بيانات الطالب <strong>${prefill.studentName}</strong> من شئون الطلاب — أكمل بيانات الدفع`;
+        alertEl.innerHTML = `✅ تم جلب بيانات الطالب <strong>${escapeHtml(prefill.studentName)}</strong> من شئون الطلاب — أكمل بيانات الدفع`;
         alertEl.classList.remove('hidden');
         setTimeout(() => alertEl.classList.add('hidden'), 6000);
 
@@ -756,7 +756,7 @@
     list.innerHTML = keys.map(item => {
       const price = selectedItems[item].price;
       total += price;
-      return `<div class="selected-item-row"><span>${item}</span><span style="font-weight:700;color:var(--primary)">${formatCurrency(price)}</span></div>`;
+      return `<div class="selected-item-row"><span>${escapeHtml(item)}</span><span style="font-weight:700;color:var(--primary)">${formatCurrency(price)}</span></div>`;
     }).join('');
     document.getElementById('suggestedTotal').textContent = formatCurrency(total);
     const amountInput = document.getElementById('amountInput');
@@ -784,7 +784,7 @@
   }
 
   function updateItemDiscount(item, value) {
-    if (selectedItems[item]) selectedItems[item].discount = parseFloat(value)||0;
+    if (selectedItems[item]) selectedItems[item].discount = Math.min(100, Math.max(0, parseFloat(value)||0));
     updateDiscountPreviews();
   }
 
@@ -877,41 +877,44 @@
       const paymentTier = isCardiff ? (stage === 'semi_international' ? document.getElementById('paymentTierSelect').value : null) : null;
       const paymentTierName = isCardiff ? (stage === 'semi_international' ? (document.getElementById('paymentTierSelect').options[document.getElementById('paymentTierSelect').selectedIndex]?.text || '') : null) : null;
 
-      // استعلام الدين قبل الـ transaction (الاستعلامات غير مسموحة داخل runTransaction)
-      let existingDebtId = null;
-      if (debt > 0) {
-        const existingDebtSnap = await db.collection('debts')
-          .where('schoolId', '==', schoolId)
-          .where('studentName', '==', studentName)
-          .where('paymentItem', '==', paymentItem)
-          .get();
-        const openDebts = existingDebtSnap.docs.filter(d => (d.data().remaining || 0) > 0);
-        if (openDebts.length > 0) existingDebtId = openDebts[0].id;
+      // رقم الإيصال لازم يكون مش متكرر في المدرسة
+      const dupSnap = await db.collection('transactions')
+        .where('schoolId', '==', schoolId)
+        .where('receiptNumber', '==', receiptNumber)
+        .limit(1).get();
+      if (!dupSnap.empty) {
+        generateReceiptNumber();
+        throw new Error(`رقم الإيصال ${receiptNumber} متسجل قبل كده — اتعمل رقم جديد، راجعه واحفظ تاني`);
+      }
+
+      // لو الطالب عليه مديونية مفتوحة على نفس البند في نفس السنة: الصح إنها تتسدد من صفحة المديونيات
+      // (التحصيل من هنا بيعمل مستحق جديد كامل — يعني نفس البند يتحسب مرتين)
+      const newParts = paymentItem.split('+').map(s => s.trim()).filter(Boolean);
+      const openSnap = await db.collection('debts')
+        .where('schoolId', '==', schoolId)
+        .where('studentName', '==', studentName)
+        .where('remaining', '>', 0)
+        .get();
+      const thisYear = getAcademicYear(date);
+      const clash = openSnap.docs.map(d => d.data()).filter(d => {
+        const dy = d.academicYear || getAcademicYear(d.date);
+        if (dy && thisYear && dy !== thisYear) return false;
+        const parts = String(d.paymentItem || '').split('+').map(s => s.trim());
+        return parts.some(p => newParts.includes(p));
+      });
+      if (clash.length) {
+        const list = clash.map(d => `${d.paymentItem}: متبقي ${formatCurrency(d.remaining)}`).join('\n');
+        if (!confirm(`الطالب عليه مديونية مفتوحة على نفس البند:\n${list}\n\nلو بيدفع الباقي، سدّده من صفحة المديونيات (زرار تسوية) — مش من هنا.\n\nموافق = تسجّل إيصال جديد منفصل بمستحق جديد\nإلغاء = ترجع`)) {
+          throw new Error('اتلغى — سدّد المديونية من صفحة المديونيات');
+        }
       }
 
       const txRef = db.collection('transactions').doc();
-      let debtDocId = existingDebtId;
+      let debtDocId = null;
 
       await db.runTransaction(async (t) => {
-        let prevData = null;
-        if (debt > 0 && existingDebtId) {
-          const debtRef = db.collection('debts').doc(existingDebtId);
-          const debtSnap = await t.get(debtRef);
-          if (debtSnap.exists) prevData = debtSnap.data();
-          else existingDebtId = null;
-        }
-
         if (debt > 0) {
-          if (existingDebtId && prevData) {
-            const debtRef = db.collection('debts').doc(existingDebtId);
-            t.update(debtRef, {
-              totalDue:  (prevData.totalDue  || 0) + totalDue,
-              paid:      (prevData.paid      || 0) + amount,
-              remaining: (prevData.remaining || 0) + debt,
-              updatedAt: firebase.firestore.FieldValue.serverTimestamp()
-            });
-            debtDocId = existingDebtId;
-          } else {
+          {
             const debtRef = db.collection('debts').doc();
             debtDocId = debtRef.id;
             t.set(debtRef, {
@@ -936,8 +939,7 @@
           paymentType, paymentTypeName:PAYMENT_TYPES.find(p=>p.value===paymentType)?.label||paymentType,
           receiptNumber, date, notes, createdBy:session.email,
           createdAt:firebase.firestore.FieldValue.serverTimestamp(),
-          year:new Date(date).getFullYear(), month:new Date(date).getMonth()+1, week:getWeekNumber(new Date(date)),
-          academicYear: getAcademicYear(date),
+          ...txDateFields(date),
           ...(uniItem && uniItem.uniformDetails ? { uniformDetails: uniItem.uniformDetails } : {}),
           ...(debtDocId ? { debtId: debtDocId } : {}),
           ...(_shu2onStudentId ? { shu2onStudentId: _shu2onStudentId } : {})
@@ -1071,7 +1073,7 @@
       const bb = last ? 'border-bottom:1px solid #222;' : '';
       return `<div style="display:grid;grid-template-columns:1.15fr 1.7fr 1.15fr;border:1px solid #222;border-bottom:none;${bb}background:${bg};">
         <div style="padding:9px 12px;font-size:13px;font-weight:800;text-align:left;letter-spacing:0.2px;">${en}</div>
-        <div style="padding:9px 12px;font-size:14px;font-weight:800;text-align:center;border-left:1px solid #d0d0d0;border-right:1px solid #d0d0d0;">${value || '—'}</div>
+        <div style="padding:9px 12px;font-size:14px;font-weight:800;text-align:center;border-left:1px solid #d0d0d0;border-right:1px solid #d0d0d0;">${escapeHtml(value) || '—'}</div>
         <div style="padding:9px 12px;font-size:13px;font-weight:800;text-align:right;direction:rtl;">${ar}</div>
       </div>`;
     }
@@ -1089,7 +1091,7 @@
         <div style="display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:12px;font-size:13px;font-weight:800;">
           <div><span style="color:#595959;">Date</span> &nbsp; ${dateFmt}</div>
           <div><span style="color:#595959;">Day</span> &nbsp; ${dayNameEn || '—'}</div>
-          <div style="direction:ltr;"><span style="color:#595959;">No.</span> &nbsp; ${receiptNumber || '—'}</div>
+          <div style="direction:ltr;"><span style="color:#595959;">No.</span> &nbsp; ${escapeHtml(receiptNumber) || '—'}</div>
         </div>
         ${biRow('Student Name', 'اسم الطالب', studentName, true, false)}
         ${biRow('Grade', 'الصف', grade, false, false)}
@@ -1174,6 +1176,44 @@
     try {
       // جيب بيانات الـ transaction الأول قبل الحذف
       const txSnap = await db.collection('transactions').doc(id).get();
+      if (txSnap.exists && Array.isArray(txSnap.data().refunds) && txSnap.data().refunds.length) {
+        if (!confirm('الإيصال ده عليه استرداد مسجّل في المصروفات. لو اتحذف، مصروف الاسترداد هيفضل موجود من غير إيصال.\n\nتحذف برضو؟')) return;
+      }
+      if (txSnap.exists && txSnap.data().isDebtSettlement) {
+        // حذف إيصال تسوية: ترجيع المبلغ للدين وللإيصالات الأصلية في نفس الوقت
+        const tx = txSnap.data();
+        const batch = db.batch();
+        if (tx.originalDebtId) {
+          const dRef = db.collection('debts').doc(tx.originalDebtId);
+          const dSnap = await dRef.get();
+          if (dSnap.exists) {
+            const dd = dSnap.data();
+            const amt = Number(tx.amount) || 0;
+            batch.update(dRef, {
+              paid: Math.max(0, (Number(dd.paid) || 0) - amt),
+              remaining: (Number(dd.remaining) || 0) + amt,
+              status: 'partial',
+              updatedAt: firebase.firestore.FieldValue.serverTimestamp()
+            });
+          }
+        }
+        for (const a of (tx.settledTxAllocations || [])) {
+          const oRef = db.collection('transactions').doc(a.id);
+          const oSnap = await oRef.get();
+          if (oSnap.exists) {
+            const nd = (Number(oSnap.data().debt) || 0) + (Number(a.amount) || 0);
+            batch.update(oRef, { debt: nd, hasDebt: nd > 0 });
+          }
+        }
+        batch.delete(db.collection('transactions').doc(id));
+        await batch.commit();
+        showAlert('تم حذف إيصال التسوية ورجعت المديونية', 'success');
+        if (typeof notifyAdminActivity === 'function') {
+          notifyAdminActivity('حذف تسوية مديونية', `عملية رقم ${id}`, { type: 'collection_delete', url: '/collection.html' });
+        }
+        loadTodayTransactions();
+        return;
+      }
       if (txSnap.exists) {
         const tx = txSnap.data();
         const txDebt = tx.debt || 0;
@@ -1363,68 +1403,46 @@
     btn.disabled = true; btn.textContent = 'جاري الحفظ...';
 
     try {
-      // جيب الـ transaction الأصلية عشان نعرف totalDue والـ debt القديم
+      // جيب الـ transaction الأصلية
       const origSnap = await db.collection('transactions').doc(editingDocId).get();
-      const orig = origSnap.data();
-      const totalDue   = orig.totalDue || orig.amount || amount;
-      const oldDebt    = orig.debt || 0;
-      const newDebt    = Math.max(0, totalDue - amount);
+      const orig = { ...origSnap.data(), schoolId: origSnap.data().schoolId || schoolId };
+      if (orig.isDebtSettlement && amount !== (Number(orig.amount) || 0)) {
+        throw new Error('مبلغ إيصال التسوية مش بيتعدل من هنا — احذف التسوية واعملها تاني من صفحة المديونيات');
+      }
+      const maxAllowed = (Number(orig.amount) || 0) + (Number(orig.debt) || 0);
+      if (!orig.isDebtSettlement && amount > maxAllowed + 0.001) {
+        throw new Error(`المبلغ أكبر من المستحق على الإيصال (${formatCurrency(maxAllowed)})`);
+      }
 
-      await db.collection('transactions').doc(editingDocId).update({
+      // المديونية بتتحرك بفرق المبلغ بس — التسويات والاستردادات اللي قبل كده ما بتضيعش
+      const { debt: newDebt, debtId } = orig.isDebtSettlement
+        ? { debt: 0, debtId: null }
+        : await applyTxAmountChangeToDebt(editingDocId, orig, amount, { studentName, grade, paymentItem, date });
+
+      const upd = {
         studentName, grade, amount, date, paymentType,
         paymentTypeName: PAYMENT_TYPES.find(p => p.value === paymentType)?.label || paymentType,
         paymentItem, notes, receiptNumber,
         debt: newDebt,
         hasDebt: newDebt > 0,
+        ...txDateFields(date),
         editedBy: session.email,
         editedAt: firebase.firestore.FieldValue.serverTimestamp()
-      });
-
-      // ===== مزامنة debts collection =====
-      const debtSnap = await db.collection('debts')
-        .where('schoolId',    '==', schoolId)
-        .where('studentName', '==', studentName)
-        .where('paymentItem', '==', paymentItem)
-        .get();
-      const openDebts = debtSnap.docs.filter(d => (d.data().remaining || 0) > 0);
-
-      if (newDebt > 0) {
-        const diff = newDebt - oldDebt; // الفرق عن الحالة القديمة
-        if (openDebts.length > 0) {
-          const debtDoc  = openDebts[0];
-          const debtData = debtDoc.data();
-          await db.collection('debts').doc(debtDoc.id).update({
-            remaining: Math.max(0, (debtData.remaining || 0) + diff),
-            paid:      Math.max(0, (debtData.paid      || 0) - diff),
-            updatedAt: firebase.firestore.FieldValue.serverTimestamp()
-          });
-        } else {
-          // debt جديد
-          await db.collection('debts').add({
-            schoolId, studentName, grade,
-            stage:     orig.stage     || '',
-            stageName: orig.stageName || '',
-            paymentItem,
-            totalDue, paid: amount, remaining: newDebt,
-            date, hasDebt: true,
-            createdAt: firebase.firestore.FieldValue.serverTimestamp(),
-            updatedAt: firebase.firestore.FieldValue.serverTimestamp(),
-            academicYear: getAcademicYear(date)
-          });
-        }
-      } else if (oldDebt > 0 && newDebt === 0) {
-        // كان في debt وبقى مسدد — صفّر
-        if (openDebts.length > 0) {
-          const debtDoc  = openDebts[0];
-          const debtData = debtDoc.data();
-          await db.collection('debts').doc(debtDoc.id).update({
-            remaining: 0,
-            paid: debtData.totalDue || totalDue,
-            updatedAt: firebase.firestore.FieldValue.serverTimestamp()
-          });
-        }
+      };
+      if (debtId) upd.debtId = debtId;
+      // البند اتغير — paymentItems لازم تتغير معاه (التقارير بتقرا منها)
+      if (paymentItem !== orig.paymentItem) {
+        const parts = paymentItem.split('+').map(s => s.trim()).filter(Boolean);
+        const base = Number(orig.totalDue) || amount;
+        const share = Math.round(base / Math.max(parts.length, 1) * 100) / 100;
+        upd.paymentItems = parts.map(item => ({ item, price: share, discount: 0, netPrice: share }));
       }
-      // ===== نهاية المزامنة =====
+      await db.collection('transactions').doc(editingDocId).update(upd);
+
+      // اسم الطالب اتغير — غيّره في سجل الدين المرتبط
+      if (debtId && studentName !== orig.studentName) {
+        await db.collection('debts').doc(debtId).update({ studentName, grade, updatedAt: firebase.firestore.FieldValue.serverTimestamp() });
+      }
 
       showAlert('تم التعديل بنجاح ✓', 'success');
       if (typeof notifyAdminActivity === 'function') {

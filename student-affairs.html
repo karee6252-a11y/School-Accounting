@@ -11,7 +11,7 @@
   <meta name="apple-mobile-web-app-title" content="School System" />
   <link rel="apple-touch-icon" href="/icons/apple-touch-icon.png" />
 <title>شئون الطلاب</title>
-  <link rel="stylesheet" href="styles.css?v=2.6" />
+  <link rel="stylesheet" href="styles.css?v=3.0" />
   <style>
     /* ── تابات ── */
     .shu2on-tabs {
@@ -546,7 +546,7 @@
 <script src="https://www.gstatic.com/firebasejs/9.22.0/firebase-app-compat.js"></script>
 <script src="https://www.gstatic.com/firebasejs/9.22.0/firebase-auth-compat.js"></script>
 <script src="https://www.gstatic.com/firebasejs/9.22.0/firebase-firestore-compat.js"></script>
-<script src="firebase-config.js?v=3.8"></script>
+<script src="firebase-config.js?v=3.9"></script>
 <script src="layout.js?v=2.6"></script>
 <script src="/pwa.js?v=8"></script>
 
@@ -1036,7 +1036,7 @@
     const canCollect = SESSION.isAdmin() || !SESSION.isShu2on();
     container.innerHTML = list.map(s => `
       <div class="student-pending-card">
-        <div class="student-avatar">${s.studentName?.charAt(0) || '؟'}</div>
+        <div class="student-avatar">${escapeHtml(s.studentName?.charAt(0)) || '؟'}</div>
         <div class="student-info">
           <div class="student-name">${escHtml(s.studentName)}</div>
           <div class="student-meta">
@@ -1230,7 +1230,7 @@
     }
     container.innerHTML = list.map(s => `
       <div class="student-pending-card" style="border-right:4px solid #2e7d32">
-        <div class="student-avatar" style="background:#e8f5e9;color:#2e7d32">${s.studentName?.charAt(0) || '؟'}</div>
+        <div class="student-avatar" style="background:#e8f5e9;color:#2e7d32">${escapeHtml(s.studentName?.charAt(0)) || '؟'}</div>
         <div class="student-info">
           <div class="student-name">${escHtml(s.studentName)}</div>
           <div class="student-meta">
@@ -1547,15 +1547,15 @@
 
     body.innerHTML = rows.map(s => `
       <tr style="border-bottom:1px solid var(--border)">
-        <td style="padding:0.35rem 0.6rem;font-size:0.75rem;max-width:160px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${s.studentName}</td>
-        <td style="padding:0.35rem 0.6rem;font-size:0.75rem;direction:ltr;text-align:left;max-width:160px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${s.studentNameEn}</td>
-        <td style="padding:0.35rem 0.6rem;font-size:0.75rem">${s.grade}</td>
-        <td style="padding:0.35rem 0.6rem;font-size:0.75rem">${s.classroom}</td>
-        <td style="padding:0.35rem 0.6rem;font-size:0.75rem">${s.gender}</td>
-        <td style="padding:0.35rem 0.6rem;font-size:0.75rem">${s.nationality}</td>
-        <td style="padding:0.35rem 0.6rem;font-size:0.75rem;direction:ltr;text-align:left">${s.birthDate}</td>
-        <td style="padding:0.35rem 0.6rem;font-size:0.75rem;max-width:130px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${s.fatherName}</td>
-        <td style="padding:0.35rem 0.6rem;font-size:0.75rem;direction:ltr;text-align:left">${s.fatherPhone}</td>
+        <td style="padding:0.35rem 0.6rem;font-size:0.75rem;max-width:160px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${escapeHtml(s.studentName)}</td>
+        <td style="padding:0.35rem 0.6rem;font-size:0.75rem;direction:ltr;text-align:left;max-width:160px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${escapeHtml(s.studentNameEn)}</td>
+        <td style="padding:0.35rem 0.6rem;font-size:0.75rem">${escapeHtml(s.grade)}</td>
+        <td style="padding:0.35rem 0.6rem;font-size:0.75rem">${escapeHtml(s.classroom)}</td>
+        <td style="padding:0.35rem 0.6rem;font-size:0.75rem">${escapeHtml(s.gender)}</td>
+        <td style="padding:0.35rem 0.6rem;font-size:0.75rem">${escapeHtml(s.nationality)}</td>
+        <td style="padding:0.35rem 0.6rem;font-size:0.75rem;direction:ltr;text-align:left">${escapeHtml(s.birthDate)}</td>
+        <td style="padding:0.35rem 0.6rem;font-size:0.75rem;max-width:130px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${escapeHtml(s.fatherName)}</td>
+        <td style="padding:0.35rem 0.6rem;font-size:0.75rem;direction:ltr;text-align:left">${escapeHtml(s.fatherPhone)}</td>
       </tr>`).join('');
 
     document.getElementById('previewNote').textContent =

@@ -11,7 +11,7 @@
   <meta name="apple-mobile-web-app-title" content="School System" />
   <link rel="apple-touch-icon" href="/icons/apple-touch-icon.png" />
 <title>لوحة الأدمن - نظام المحاسبة</title>
-  <link rel="stylesheet" href="styles.css?v=2.6" />
+  <link rel="stylesheet" href="styles.css?v=3.0" />
   <style>
     .admin-school-card {
       border: 2px solid var(--border);
@@ -148,10 +148,12 @@
                   <th>ابليكيشن</th>
                   <th>رحلات</th>
                   <th>امتحانات</th>
+                  <th>سمر كامب</th>
+                  <th>أخرى</th>
                 </tr>
               </thead>
               <tbody id="comparisonTableBody">
-                <tr><td colspan="11"><div class="loading-spinner"></div></td></tr>
+                <tr><td colspan="13"><div class="loading-spinner"></div></td></tr>
               </tbody>
             </table>
           </div>
@@ -238,7 +240,7 @@
 <script src="https://www.gstatic.com/firebasejs/9.22.0/firebase-auth-compat.js"></script>
 <script src="https://www.gstatic.com/firebasejs/9.22.0/firebase-firestore-compat.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/exceljs@4.4.0/dist/exceljs.min.js"></script>
-<script src="firebase-config.js?v=3.8"></script>
+<script src="firebase-config.js?v=3.9"></script>
 <script src="layout.js?v=2.6"></script>
 <script src="/pwa.js?v=8"></script>
 <script>
@@ -291,17 +293,36 @@
   function adminItemKey(name, ITEMS) {
     const exact = ITEMS.find(k => k === name);
     if (exact) return exact;
-    const col = { fees: 'مصروفات دراسية', bus: 'باص', uni: 'يونيفورم', file: 'فايل', app: 'ابليكيشن' }[itemCategory(name)];
+    if (/رحل/.test(name) && ITEMS.includes('رحلات')) return 'رحلات';
+    if (/امتحان/.test(name) && ITEMS.includes('امتحانات')) return 'امتحانات';
+    const col = { fees: 'مصروفات دراسية', bus: 'باص', uni: 'يونيفورم', file: 'فايل', app: 'ابليكيشن', summer: 'سمر كامب', other: 'إيرادات أخرى' }[itemCategory(name)];
     return col && ITEMS.includes(col) ? col : null;
   }
+
+  // توزيع الإيصال على أعمدة التقرير بالبنود الفعلية (بعد الخصم والاسترداد) — نفس منطق صفحة التقارير
+  function adminAmounts(d) {
+    const out = { fees:0, disc:0, file:0, uni:0, app:0, bus:0, other:0 };
+    (Array.isArray(d.paymentItems) ? d.paymentItems : []).forEach(pi => {
+      if (pi && typeof pi === 'object') out.disc += (Number(pi.price) || 0) * (Number(pi.discount) || 0) / 100;
+    });
+    out.disc = Math.round(out.disc);
+    txItemAmounts(d).forEach(x => {
+      const c = itemCategory(x.item);
+      if (out[c] !== undefined && c !== 'disc') out[c] += x.amount; else out.other += x.amount;
+    });
+    return out;
+  }
+  const AY_CUR  = ACADEMIC_YEAR;
+  const AY_PREV = (() => { const y = parseInt(ACADEMIC_YEAR, 10); return `${y - 1}/${y}`; })();
+  const ayShort = ay => ay.split('/').map(x => x.slice(-2)).join('/');
 
   async function loadOverview() {
     const { from, to } = getAdminDateRange();
     const cardsContainer = document.getElementById('schoolReportCards');
     const comparisonBody = document.getElementById('comparisonTableBody');
     cardsContainer.innerHTML = '<div class="loading-spinner"></div>';
-    comparisonBody.innerHTML = `<tr><td colspan="11"><div class="loading-spinner"></div></td></tr>`;
-    const ITEMS = ['مصروفات دراسية','باص','يونيفورم','فايل','ابليكيشن','رحلات','امتحانات'];
+    comparisonBody.innerHTML = `<tr><td colspan="13"><div class="loading-spinner"></div></td></tr>`;
+    const ITEMS = ['مصروفات دراسية','باص','يونيفورم','فايل','ابليكيشن','رحلات','امتحانات','سمر كامب','إيرادات أخرى'];
     const allStats = {};
     try {
       for (const [id, school] of Object.entries(SCHOOLS)) {
@@ -347,7 +368,7 @@
 
   async function exportOverviewExcel() {
     const { from, to } = getAdminDateRange();
-    const ITEMS = ['مصروفات دراسية','باص','يونيفورم','فايل','ابليكيشن','رحلات','امتحانات'];
+    const ITEMS = ['مصروفات دراسية','باص','يونيفورم','فايل','ابليكيشن','رحلات','امتحانات','سمر كامب','إيرادات أخرى'];
 
     if (typeof ExcelJS === 'undefined') {
       const s = document.createElement('script');
@@ -446,7 +467,10 @@
         );
         snaps.forEach(snap => allDocs.push(...snap.docs));
       }
-      const limitWarning = allDocs.length >= 2000
+      const perSchool = {};
+      allDocs.forEach(doc => { const sid = doc.data().schoolId; perSchool[sid] = (perSchool[sid] || 0) + 1; });
+      const hitLimit = schoolFilter ? allDocs.length >= 2000 : Object.values(perSchool).some(n => n >= 500);
+      const limitWarning = hitLimit
         ? ' <span style="color:#c0392b;font-weight:700;background:#fdecea;padding:0.15rem 0.5rem;border-radius:4px"> تحذير: النتايج وصلت الحد الأقصى — ضيّق نطاق التاريخ</span>'
         : '';
       document.getElementById('allTransCount').innerHTML = allDocs.length + ' سجل' + limitWarning;
@@ -461,12 +485,12 @@
         const d = doc.data();
         const school = SCHOOLS[d.schoolId];
         const tr = document.createElement('tr');
-        tr.innerHTML = `<td><div class="d-flex align-center gap-1"><span class="color-swatch" style="background:${school?.primaryColor || '#ccc'}"></span>${school?.name || d.schoolId}</div></td><td>${d.date}</td><td><strong>${d.studentName}</strong></td><td><span class="badge badge-primary">${d.stageName || d.stage}</span></td><td>${d.paymentItem}</td><td class="text-bold text-primary">${formatCurrency(d.amount)}</td><td>${d.paymentTypeName || d.paymentType}</td><td class="text-sm text-muted">${d.receiptNumber}</td>`;
+        tr.innerHTML = `<td><div class="d-flex align-center gap-1"><span class="color-swatch" style="background:${school?.primaryColor || '#ccc'}"></span>${escapeHtml(school?.name || d.schoolId)}</div></td><td>${escapeHtml(d.date)}</td><td><strong>${escapeHtml(d.studentName)}</strong></td><td><span class="badge badge-primary">${escapeHtml(d.stageName || d.stage)}</span></td><td>${escapeHtml(d.paymentItem)}</td><td class="text-bold text-primary">${formatCurrency(d.amount)}</td><td>${escapeHtml(d.paymentTypeName || d.paymentType)}</td><td class="text-sm text-muted">${escapeHtml(d.receiptNumber)}</td>`;
         tbody.appendChild(tr);
       });
       // تخزين البيانات للتصدير
       allTransactionsData = sortedDocs.map(doc => ({ id: doc.id, ...doc.data() }));
-    } catch (err) { tbody.innerHTML = `<tr><td colspan="8"><div class="alert alert-error">خطأ: ${err.message}</div></td></tr>`; }
+    } catch (err) { tbody.innerHTML = `<tr><td colspan="8"><div class="alert alert-error">خطأ: ${escapeHtml(err.message)}</div></td></tr>`; }
   }
 
   // =============== تصدير Excel بنفس قالب Stanford 2.xlsx ===============
@@ -508,7 +532,7 @@
     // ----------------------------- ورقة DAILY -----------------------------
     const wsDaily = wb.addWorksheet('DAILY', { views: [{ rightToLeft: true }] });
     wsDaily.columns = [{width:5},{width:22},{width:12},{width:14},{width:10},{width:10},{width:12},{width:10},{width:12},{width:10},{width:14},{width:12},{width:14},{width:18}];
-    const r1 = wsDaily.addRow(['اليوم', 'السبت', `ايراد ${school?.name || ''} - السنة الدراسية ${ACADEMIC_YEAR}`]);
+    const r1 = wsDaily.addRow(['اليوم', DAY_NAMES_AR_BY_JS[new Date(from + 'T00:00:00').getDay()], `ايراد ${school?.name || ''} - السنة الدراسية ${ACADEMIC_YEAR}`]);
     wsDaily.mergeCells('C1:N1');
     applyStyle(r1, HDR_BG, true, 14, 'FFFFFF');
     r1.height = 28;
@@ -526,17 +550,10 @@
       rowData[0] = i+1;
       rowData[1] = d.studentName;
       rowData[2] = d.grade;
-      const amt = d.amount || 0;
-      switch(d.paymentItem) {
-        case 'مصروفات دراسية': rowData[3]=amt; totals[3]+=amt; break;
-        case 'Discount': rowData[4]=amt; totals[4]+=amt; break;
-        case 'فايل': rowData[5]=amt; totals[5]+=amt; break;
-        case 'يونيفورم': rowData[6]=amt; totals[6]+=amt; break;
-        case 'ابلكيشن': rowData[7]=amt; totals[7]+=amt; break;
-        case 'إيرادات أخرى': rowData[8]=amt; totals[8]+=amt; break;
-        case 'باص': rowData[9]=amt; totals[9]+=amt; break;
-        default: rowData[8]=amt; totals[8]+=amt;
-      }
+      const m = adminAmounts(d);
+      [[3,'fees'],[4,'disc'],[5,'file'],[6,'uni'],[7,'app'],[8,'other'],[9,'bus']].forEach(([ci,k]) => {
+        if (m[k]) { rowData[ci] = m[k]; totals[ci] += m[k]; }
+      });
       rowData[10] = d.receiptNumber || '';
       rowData[11] = d.notes || '';
       const row = wsDaily.addRow(rowData);
@@ -547,7 +564,8 @@
     wsDaily.mergeCells(`A${totRow.number}:C${totRow.number}`);
     applyStyle(totRow, SEC_BG, true, 13);
     totRow.height = 24;
-    const grandTotal = totals.reduce((a,b)=>a+b,0);
+    // الخصم (العمود 4) للعرض بس — المبالغ أصلاً بعد الخصم
+    const grandTotal = totals.reduce((a,b,i)=>i===4 ? a : a+b,0);
     const revRow = wsDaily.addRow(['اجمالي الايرادات','','',grandTotal]);
     wsDaily.mergeCells(`A${revRow.number}:C${revRow.number}`);
     applyStyle(revRow, HDR_BG, true, 14);
@@ -575,51 +593,48 @@
     applyStyle(subH1, HDR_BG, true, 11);
     wsWeekly.mergeCells('B4:D4');
     wsWeekly.mergeCells('E4:E4');
-    const subH2 = wsWeekly.addRow(['','','','','','25/26','26/27','25/26','26/27','25/26','26/27','25/26','26/27','25/26','26/27','25/26','26/27','25/26','26/27','25/26','26/27','']);
+    const P = ayShort(AY_PREV), C = ayShort(AY_CUR);
+    const subH2 = wsWeekly.addRow(['','','','','',P,C,P,C,P,C,P,C,P,C,P,C,P,C,P,C,'']);
     applyStyle(subH2, HDR_BG, true, 9);
     // تجميع يومي سريع
-    const dayNames = ['السبت','الأحد','الاثنين','الثلاثاء','الأربعاء','الخميس'];
+    // 7 أيام بالتاريخ الفعلي من أول الفترة — مفيش أيام بتضيع أو تتزحلق
+    const WK_KEYS = ['fees','disc','file','uni','bus','app','other'];
+    const sumNoDisc = arr => arr.reduce((a,b,i)=>i===1 ? a : a+b,0);   // الخصم (1) للعرض بس
     const weekMap = {};
-    data.forEach(d => { const day = new Date(d.date).getDay(); weekMap[day] = weekMap[day] || []; weekMap[day].push(d); });
+    data.forEach(d => { (weekMap[d.date] = weekMap[d.date] || []).push(d); });
     let weekTotals25 = [0,0,0,0,0,0,0];
     let weekTotals26 = [0,0,0,0,0,0,0];
-    for (let dayIdx = 0; dayIdx < 6; dayIdx++) {
-      const list = weekMap[dayIdx] || [];
+    const startDay = new Date(from + 'T00:00:00');
+    for (let dayIdx = 0; dayIdx < 7; dayIdx++) {
+      const dateObj = new Date(startDay); dateObj.setDate(startDay.getDate() + dayIdx);
+      const dateStr = localDateStr(dateObj);
+      if (dateStr > to) break;
+      const list = weekMap[dateStr] || [];
       const dayTotal25 = [0,0,0,0,0,0,0];
       const dayTotal26 = [0,0,0,0,0,0,0];
       list.forEach(d => {
-        const is26 = d.academicYear === ACADEMIC_YEAR;
-        const amt = d.amount || 0;
-        switch(d.paymentItem) {
-          case 'مصروفات دراسية': is26 ? dayTotal26[0]+=amt : dayTotal25[0]+=amt; break;
-          case 'Discount':        is26 ? dayTotal26[1]+=amt : dayTotal25[1]+=amt; break;
-          case 'فايل':            is26 ? dayTotal26[2]+=amt : dayTotal25[2]+=amt; break;
-          case 'يونيفورم':        is26 ? dayTotal26[3]+=amt : dayTotal25[3]+=amt; break;
-          case 'باص':             is26 ? dayTotal26[4]+=amt : dayTotal25[4]+=amt; break;
-          case 'ابلكيشن':         is26 ? dayTotal26[5]+=amt : dayTotal25[5]+=amt; break;
-          default:                is26 ? dayTotal26[6]+=amt : dayTotal25[6]+=amt;
-        }
+        const is26 = (d.academicYear || getAcademicYear(d.date)) === AY_CUR;
+        const m = adminAmounts(d);
+        WK_KEYS.forEach((k,i) => { if (is26) dayTotal26[i] += m[k]; else dayTotal25[i] += m[k]; });
       });
       for(let i=0;i<7;i++){ weekTotals25[i]+=dayTotal25[i]; weekTotals26[i]+=dayTotal26[i]; }
-      const dateObj = new Date(from); dateObj.setDate(dateObj.getDate() + (dayIdx - dateObj.getDay() + 7)%7);
-      const dateStr = localDateStr(dateObj);
-      const row = wsWeekly.addRow([dayIdx+1, dayNames[dayIdx], '', '', dateStr, dayTotal25[0], dayTotal26[0], dayTotal25[1], dayTotal26[1], dayTotal25[2], dayTotal26[2], dayTotal25[3], dayTotal26[3], dayTotal25[4], dayTotal26[4], dayTotal25[5], dayTotal26[5], dayTotal25[6], dayTotal26[6], dayTotal25.reduce((a,b)=>a+b,0)+dayTotal26.reduce((a,b)=>a+b,0), dayTotal25.reduce((a,b)=>a+b,0), dayTotal26.reduce((a,b)=>a+b,0)]);
+      const row = wsWeekly.addRow([dayIdx+1, DAY_NAMES_AR_BY_JS[dateObj.getDay()], '', '', dateStr, dayTotal25[0], dayTotal26[0], dayTotal25[1], dayTotal26[1], dayTotal25[2], dayTotal26[2], dayTotal25[3], dayTotal26[3], dayTotal25[4], dayTotal26[4], dayTotal25[5], dayTotal26[5], dayTotal25[6], dayTotal26[6], sumNoDisc(dayTotal25)+sumNoDisc(dayTotal26), sumNoDisc(dayTotal25), sumNoDisc(dayTotal26)]);
       applyStyle(row, dayIdx%2===1 ? EVEN_BG : null, false, 11);
       row.height = 20;
     }
-    const totalRowWeek = wsWeekly.addRow(['الاجمالي','','','','', weekTotals25[0], weekTotals26[0], weekTotals25[1], weekTotals26[1], weekTotals25[2], weekTotals26[2], weekTotals25[3], weekTotals26[3], weekTotals25[4], weekTotals26[4], weekTotals25[5], weekTotals26[5], weekTotals25[6], weekTotals26[6], weekTotals25.reduce((a,b)=>a+b,0)+weekTotals26.reduce((a,b)=>a+b,0), weekTotals25.reduce((a,b)=>a+b,0), weekTotals26.reduce((a,b)=>a+b,0)]);
+    const totalRowWeek = wsWeekly.addRow(['الاجمالي','','','','', weekTotals25[0], weekTotals26[0], weekTotals25[1], weekTotals26[1], weekTotals25[2], weekTotals26[2], weekTotals25[3], weekTotals26[3], weekTotals25[4], weekTotals26[4], weekTotals25[5], weekTotals26[5], weekTotals25[6], weekTotals26[6], sumNoDisc(weekTotals25)+sumNoDisc(weekTotals26), sumNoDisc(weekTotals25), sumNoDisc(weekTotals26)]);
     applyStyle(totalRowWeek, SEC_BG, true, 12);
     totalRowWeek.height = 22;
     
     // ----------------------------- ورقة MONTHLY -----------------------------
     const wsMonthly = wb.addWorksheet('MONTHLY', { views: [{ rightToLeft: true }] });
-    wsMonthly.columns = Array(16).fill({width:10});
+    wsMonthly.columns = Array(17).fill({width:10});
     wsMonthly.getColumn(1).width = 6;
     const monthTitle = wsMonthly.addRow([`التقرير المالي الشهري لمدرسة ${school?.name || ''}`]);
     wsMonthly.mergeCells('A1:M1');
     applyStyle(monthTitle, TTL_BG, true, 18, RED_FC);
     monthTitle.height = 32;
-    const monthName = new Date(from).toLocaleDateString('ar-EG', { month:'long', year:'numeric' });
+    const monthName = new Date(from + 'T00:00:00').toLocaleDateString('ar-EG', { month:'long', year:'numeric' });
     wsMonthly.addRow(['الشهر','','','',monthName]);
     wsMonthly.mergeCells('A2:D2');
     wsMonthly.mergeCells('E2:M2');
@@ -628,46 +643,41 @@
     const sec1M = wsMonthly.addRow(['أولا: الايراد الشهري']);
     wsMonthly.mergeCells('A4:M4');
     applyStyle(sec1M, SEC_BG, true, 13);
-    const hdrM = wsMonthly.addRow(['م','الاسبوع','من','الى','مصروفات دراسية','فايل','يونيفورم','باص','ابلكيشن','إيرادات أخرى','','إجمالي الايرادات','']);
+    const hdrM = wsMonthly.addRow(['م','الاسبوع','من','الى','مصروفات دراسية','','فايل','','يونيفورم','','باص','','ابلكيشن','','إيرادات أخرى','','إجمالي الايرادات']);
     applyStyle(hdrM, HDR_BG, true, 11);
-    const subM = wsMonthly.addRow(['','','','','25/26','26/27','25/26','26/27','25/26','26/27','25/26','26/27','']);
+    const PM = ayShort(AY_PREV), CM = ayShort(AY_CUR);
+    const subM = wsMonthly.addRow(['','','','',PM,CM,PM,CM,PM,CM,PM,CM,PM,CM,PM,CM,'']);
     applyStyle(subM, HDR_BG, true, 9);
     // تجميع أسبوعي
     const weekGroups = {};
     data.forEach(d => {
-      const dObj = new Date(d.date);
+      const dObj = new Date(d.date + 'T00:00:00');
       const wkStart = new Date(dObj); wkStart.setDate(dObj.getDate() - dObj.getDay());
       const wkKey = localDateStr(wkStart);
       if(!weekGroups[wkKey]) weekGroups[wkKey] = [];
       weekGroups[wkKey].push(d);
     });
     const sortedWeeks = Object.keys(weekGroups).sort();
-    let monthTotals25 = [0,0,0,0,0,0,0];
-    let monthTotals26 = [0,0,0,0,0,0,0];
+    const MK = ['fees','file','uni','bus','app','other'];
+    let monthTotals25 = [0,0,0,0,0,0];
+    let monthTotals26 = [0,0,0,0,0,0];
+    const sum = a => a.reduce((x,y)=>x+y,0);
     sortedWeeks.forEach((wk, idx) => {
       const wkData = weekGroups[wk];
-      const wkEnd = new Date(wk); wkEnd.setDate(wkEnd.getDate()+6);
-      const wkTotals25 = [0,0,0,0,0,0,0];
-      const wkTotals26 = [0,0,0,0,0,0,0];
+      const wkEnd = new Date(wk + 'T00:00:00'); wkEnd.setDate(wkEnd.getDate()+6);
+      const wkTotals25 = [0,0,0,0,0,0];
+      const wkTotals26 = [0,0,0,0,0,0];
       wkData.forEach(d => {
-        const is26 = d.academicYear === ACADEMIC_YEAR;
-        const amt = d.amount || 0;
-        switch(d.paymentItem) {
-          case 'مصروفات دراسية': is26 ? wkTotals26[0]+=amt : wkTotals25[0]+=amt; break;
-          case 'فايل':            is26 ? wkTotals26[1]+=amt : wkTotals25[1]+=amt; break;
-          case 'يونيفورم':        is26 ? wkTotals26[2]+=amt : wkTotals25[2]+=amt; break;
-          case 'باص':             is26 ? wkTotals26[3]+=amt : wkTotals25[3]+=amt; break;
-          case 'ابلكيشن':         is26 ? wkTotals26[4]+=amt : wkTotals25[4]+=amt; break;
-          case 'Discount':        is26 ? wkTotals26[5]+=amt : wkTotals25[5]+=amt; break;
-          default:                is26 ? wkTotals26[6]+=amt : wkTotals25[6]+=amt;
-        }
+        const is26 = (d.academicYear || getAcademicYear(d.date)) === AY_CUR;
+        const m = adminAmounts(d);
+        MK.forEach((k,i) => { if (is26) wkTotals26[i] += m[k]; else wkTotals25[i] += m[k]; });
       });
-      for(let i=0;i<7;i++){ monthTotals25[i]+=wkTotals25[i]; monthTotals26[i]+=wkTotals26[i]; }
-      const row = wsMonthly.addRow([idx+1, `الاسبوع ${idx+1}`, wk, localDateStr(wkEnd), wkTotals25[0],wkTotals26[0], wkTotals25[1],wkTotals26[1], wkTotals25[2],wkTotals26[2], wkTotals25[3],wkTotals26[3], wkTotals25[4],wkTotals26[4], wkTotals25[5],wkTotals26[5], wkTotals25[6],wkTotals26[6], wkTotals25.reduce((a,b)=>a+b,0)+wkTotals26.reduce((a,b)=>a+b,0)]);
+      for(let i=0;i<6;i++){ monthTotals25[i]+=wkTotals25[i]; monthTotals26[i]+=wkTotals26[i]; }
+      const row = wsMonthly.addRow([idx+1, `الاسبوع ${idx+1}`, wk, localDateStr(wkEnd), wkTotals25[0],wkTotals26[0], wkTotals25[1],wkTotals26[1], wkTotals25[2],wkTotals26[2], wkTotals25[3],wkTotals26[3], wkTotals25[4],wkTotals26[4], wkTotals25[5],wkTotals26[5], sum(wkTotals25)+sum(wkTotals26)]);
       applyStyle(row, idx%2===1 ? EVEN_BG : null, false, 11);
       row.height = 20;
     });
-    const totRowM = wsMonthly.addRow(['الاجمالي','','','', monthTotals25[0],monthTotals26[0], monthTotals25[1],monthTotals26[1], monthTotals25[2],monthTotals26[2], monthTotals25[3],monthTotals26[3], monthTotals25[4],monthTotals26[4], monthTotals25[5],monthTotals26[5], monthTotals25[6],monthTotals26[6], monthTotals25.reduce((a,b)=>a+b,0)+monthTotals26.reduce((a,b)=>a+b,0)]);
+    const totRowM = wsMonthly.addRow(['الاجمالي','','','', monthTotals25[0],monthTotals26[0], monthTotals25[1],monthTotals26[1], monthTotals25[2],monthTotals26[2], monthTotals25[3],monthTotals26[3], monthTotals25[4],monthTotals26[4], monthTotals25[5],monthTotals26[5], sum(monthTotals25)+sum(monthTotals26)]);
     applyStyle(totRowM, SEC_BG, true, 13);
     totRowM.height = 24;
     
@@ -696,7 +706,9 @@
       <div class="card"><div class="card-header" style="background:${school.primaryColor}10;border-right:4px solid ${school.primaryColor}"><img src="${school.logo}" style="width:32px;height:32px;object-fit:contain;border-radius:6px" onerror="this.style.display='none'" /><span class="card-title" style="color:${school.primaryColor}">${school.name}</span></div><div class="card-body">${school.users.map(email => `<div class="user-card"><div><div class="user-email">${email}</div><div class="user-role">محاسب مدرسة</div></div><span class="badge badge-success">نشط</span></div>`).join('')}<div class="user-card" style="border-style:dashed;cursor:pointer;justify-content:center;color:var(--primary);font-size:0.85rem;font-weight:700" onclick="alert('لإضافة مستخدم: اذهب إلى Firebase Console > Authentication')">+ إضافة محاسب</div></div></div>
     `).join('') + `<div class="card"><div class="card-header" style="background:#fff3cd;border-right:4px solid #f57f17"><span class="card-title" style="color:#f57f17">المديرون</span></div><div class="card-body">${ADMINS.map(email => `<div class="user-card"><div><div class="user-email">${email}</div><div class="user-role">مدير النظام (صلاحية كاملة)</div></div><span class="badge badge-warning">أدمن</span></div>`).join('')}</div></div>`;
     const pricesContainer = document.getElementById('pricesTabContent');
-    pricesContainer.innerHTML = Object.entries(STAGES).map(([key, stage]) => `<div class="card"><div class="card-header"><span class="card-title">${stage.labelAr} (${stage.label})</span><span class="badge badge-primary">${stage.grades.join(', ')}</span></div><div class="card-body">${Object.entries(stage.prices).map(([item, price]) => `<div class="school-metric"><span class="label">${item}</span><span class="value text-primary">${formatCurrency(price)}</span></div>`).join('')}<div style="margin-top:0.75rem;padding-top:0.75rem;border-top:2px solid var(--primary);display:flex;justify-content:space-between;font-weight:900"><span>الإجمالي</span><span class="text-primary">${formatCurrency(Object.values(stage.prices).reduce((a,b)=>a+b,0))}</span></div></div></div>`).join('');
+    const priceSets = [['stanford1', 'ستانفورد'], ['bristol', 'بريستول'], ['cardiff', 'كارديف']]
+      .flatMap(([sid, nm]) => Object.entries(getSchoolStages(sid)).map(([key, stage]) => [key, { ...stage, labelAr: `${nm} — ${stage.labelAr}`, prices: stage.prices || stage.otherPrices || {} }]));
+    pricesContainer.innerHTML = priceSets.map(([key, stage]) => `<div class="card"><div class="card-header"><span class="card-title">${stage.labelAr} (${stage.label || key})</span><span class="badge badge-primary">${stage.grades.join(', ')}</span></div><div class="card-body">${Object.entries(stage.prices).map(([item, price]) => `<div class="school-metric"><span class="label">${item}</span><span class="value text-primary">${formatCurrency(price)}</span></div>`).join('')}<div style="margin-top:0.75rem;padding-top:0.75rem;border-top:2px solid var(--primary);display:flex;justify-content:space-between;font-weight:900"><span>الإجمالي</span><span class="text-primary">${formatCurrency(Object.values(stage.prices).reduce((a,b)=>a+b,0))}</span></div></div></div>`).join('');
     const switcherList = document.getElementById('schoolSwitcherList');
     switcherList.innerHTML = Object.values(SCHOOLS).map(school => `<div class="admin-school-card" onclick="switchToSchool('${school.id}')"><img src="${school.logo}" onerror="this.style.display='none'" /><div class="school-info"><div class="school-name">${school.name}</div><div class="school-stats"><span class="color-swatch" style="background:${school.primaryColor}"></span>${school.users.length} محاسب</div></div></div>`).join('');
   }

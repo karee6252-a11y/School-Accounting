@@ -290,9 +290,13 @@ async function exportRefundsReport({ schoolId, from, to }) {
     rows.push(r);
   });
   // استردادات اتخصمت من الدفعة من غير مصروف استرداد متسجل
+  // (المصروف ممكن يكون متسجل بتاريخ مختلف عن الخصم — بنطابق بالدفعة والمبلغ، وكل مصروف بيتطابق مرة واحدة)
+  const usedEx = new Set();
   tx.forEach(t => (t.refunds || []).forEach(rf => {
-    if (!rf || rf.date < from || rf.date > to) return;
-    if (ex.some(e => e.linkedTransactionId === t.id && Number(e.amount) === Number(rf.amount) && e.date === rf.date)) return;
+    if (!rf) return;
+    const m = ex.find(e => !usedEx.has(e.id) && e.linkedTransactionId === t.id && Number(e.amount) === Number(rf.amount));
+    if (m) { usedEx.add(m.id); return; }
+    if (rf.date < from || rf.date > to) return;
     const r = {
       date: rf.date, name: t.studentName, recipient: '', items: itemsOf((rf.notes || '') + ' ' + (refundCategories(rf.notes).size ? '' : t.paymentItem)),
       label: rf.notes || '', amount: Number(rf.amount) || 0, before: '', after: '',

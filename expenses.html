@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, viewport-fit=cover" />
   <title>بند المصروفات - نظام المحاسبة</title>
-  <link rel="stylesheet" href="styles.css?v=2.6" />
+  <link rel="stylesheet" href="styles.css?v=3.0" />
   <style>
     /*  Custodian Cards  */
     .custodian-summary {
@@ -568,10 +568,10 @@
 <script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
 <!-- ExcelJS for styled Excel -->
 <script src="https://cdn.jsdelivr.net/npm/exceljs@4.4.0/dist/exceljs.min.js"></script>
-<script src="firebase-config.js?v=3.8"></script>
+<script src="firebase-config.js?v=3.9"></script>
 <script src="layout.js?v=2.8"></script>
 <script src="/pwa.js?v=8"></script>
-<script src="sheets.js?v=1.0"></script>
+<script src="sheets.js?v=1.1"></script>
 <script>
   function openRefundsSheetModal() {
     const f = document.getElementById('refSheetFrom'), t = document.getElementById('refSheetTo');
@@ -858,7 +858,7 @@
           <input type="radio" name="refundTxnRadio" value="${idx}" onchange="selectRefundTxn(${idx})" />
           <span style="flex:1">
             <strong>${formatCurrency ? formatCurrency(t.amount||0) : (t.amount||0)}</strong>
-            — ${t.studentName || ''} — ${t.paymentItem || ''} — ${t.date || ''}${t.receiptNumber ? ' — إيصال #' + t.receiptNumber : ''}
+            — ${escapeHtml(t.studentName || '')} — ${escapeHtml(t.paymentItem || '')} — ${escapeHtml(t.date || '')}${t.receiptNumber ? ' — إيصال #' + escapeHtml(t.receiptNumber) : ''}
           </span>
         </label>
       `).join('');
@@ -1134,11 +1134,11 @@
       const isAdmin = SESSION.isAdmin();
       tr.innerHTML = `
         <td class="text-sm text-muted">${i + 1}</td>
-        <td class="text-sm">${d.date}</td>
-        <td><strong>${d.recipientName}</strong>${d.linkedTransactionId ? `<div class="text-sm text-muted">تم الخصم من دفعة الطالب — متبقي ${formatCurrency(d.remainingAfterRefund || 0)}</div>` : ''}</td>
-        <td><span class="badge badge-expense">${getCatLabel(d.category)}</span></td>
+        <td class="text-sm">${escapeHtml(d.date)}</td>
+        <td><strong>${escapeHtml(d.recipientName)}</strong>${d.linkedTransactionId ? `<div class="text-sm text-muted">تم الخصم من دفعة الطالب — متبقي ${formatCurrency(d.remainingAfterRefund || 0)}</div>` : ''}</td>
+        <td><span class="badge badge-expense">${escapeHtml(getCatLabel(d.category))}${d.customLabel ? ' — ' + escapeHtml(d.customLabel) : ''}</span></td>
         <td class="text-bold text-primary">${formatCurrency(d.amount)}</td>
-        <td class="text-sm text-muted">${d.notes || '—'}</td>
+        <td class="text-sm text-muted">${escapeHtml(d.notes || '—')}</td>
         <td>
           <button class="btn btn-sm" onclick="openEditExpenseModal('${d.id}')" style="color:var(--primary);background:none;border:1px solid var(--primary);border-radius:4px;padding:2px 8px;font-size:0.75rem;cursor:pointer;margin-left:4px">✏</button>
           ${isAdmin ? `<button class="btn btn-danger btn-sm" onclick="deleteExpense('${d.id}')" title="حذف"></button>` : ''}
@@ -1292,12 +1292,14 @@
         createdBy: session.email,
         createdAt: firebase.firestore.FieldValue.serverTimestamp(),
         workDayKey: getWorkDayKey(new Date()), // يوم الشغل (7 صباحا ل 7 صباحا) — علشان تصفير العهدة كل يوم
-        year:  new Date(date).getFullYear(),
-        month: new Date(date).getMonth() + 1,
-        week:  getWeekNumber(new Date(date))
+        year:  txDateFields(date).year,
+        month: txDateFields(date).month,
+        week:  txDateFields(date).week
       };
 
       let newExpenseId = null;
+      const expRef  = db.collection('expenses').doc();
+      const custRef = db.collection('custodians').doc(schoolId);
 
       if (refundTxn) {
         // خصم الاسترداد من الدفعة الأصلية في التحصيل — بشكل ذري (Firestore transaction)
@@ -1309,18 +1311,25 @@
           const currentAmount= freshData.amount || 0;
           if (amount > currentAmount) throw new Error('مبلغ الاسترداد أكبر من المبلغ المدفوع الحالي في هذه الدفعة (ممكن حد استرد منها قبلك)');
           const newAmount = currentAmount - amount;
-          const totalDue  = freshData.totalDue || 0;
-          const newDebt   = Math.max(0, totalDue - newAmount);
+          // الاسترداد = فلوس رجعت للطالب على بند اتلغى — مش مستحقات ما اتدفعتش.
+          // فالمديونية (debt) في الإيصال وفي سجل الدين ما بتتغيرش.
           t.update(txnRef, {
             amount:  newAmount,
-            debt:    newDebt,
-            hasDebt: newDebt > 0,
             refunds: firebase.firestore.FieldValue.arrayUnion({
               amount, date, notes: expense.customLabel || notes || 'استرداد',
               refundedBy: session.email, refundedAt: new Date().toISOString()
             })
           });
-          return { originalAmount: currentAmount, newAmount, newDebt };
+          // المصروف + خصم الخزنة في نفس العملية — يا كله يتسجل يا ولا حاجة
+          t.set(expRef, {
+            ...expense,
+            linkedTransactionId: refundTxn.id,
+            linkedStudentName: recipientName,
+            originalAmount: currentAmount,
+            remainingAfterRefund: newAmount
+          });
+          t.set(custRef, { schoolId, vaultBalance: firebase.firestore.FieldValue.increment(-amount) }, { merge: true });
+          return { originalAmount: currentAmount, newAmount };
         });
 
         expense.linkedTransactionId = refundTxn.id;
@@ -1328,32 +1337,17 @@
         expense.originalAmount      = result.originalAmount;
         expense.remainingAfterRefund= result.newAmount;
 
-        // تحديث سجل الدين المرتبط (لو موجود) عشان يفضل متسق مع الدفعة
-        try {
-          const debtSnap = await db.collection('debts')
-            .where('schoolId', '==', schoolId)
-            .where('transactionId', '==', refundTxn.id)
-            .get();
-          if (!debtSnap.empty) {
-            await debtSnap.docs[0].ref.update({
-              paid: result.newAmount,
-              remaining: result.newDebt,
-              updatedAt: firebase.firestore.FieldValue.serverTimestamp()
-            });
-          }
-        } catch (e) { /* تحديث الدين ثانوي — متبتعملش fail على الحفظ الأساسي */ }
-
         // امسح كاش الأسماء عشان يترفريش لو الاسم اتغير من مكان تاني لاحقًا
         sessionStorage.removeItem(`student_names_${schoolId}`);
       }
 
-      // حفظ المصروف + خصمه من رصيد الخزنة في عملية واحدة (batch)
-      const expRef  = db.collection('expenses').doc();
-      const custRef = db.collection('custodians').doc(schoolId);
-      const batch   = db.batch();
-      batch.set(expRef, expense);
-      batch.set(custRef, { schoolId, vaultBalance: firebase.firestore.FieldValue.increment(-amount) }, { merge: true });
-      await batch.commit();
+      // مصروف عادي: حفظ المصروف + خصمه من رصيد الخزنة في عملية واحدة (batch)
+      if (!refundTxn) {
+        const batch   = db.batch();
+        batch.set(expRef, expense);
+        batch.set(custRef, { schoolId, vaultBalance: firebase.firestore.FieldValue.increment(-amount) }, { merge: true });
+        await batch.commit();
+      }
       newExpenseId = expRef.id;
       vaultBalance = round2(vaultBalance - amount);
       updateCustodianCards();
@@ -1406,11 +1400,30 @@
       const expRef  = db.collection('expenses').doc(id);
       const custRef = db.collection('custodians').doc(schoolId);
       const expSnap = await expRef.get();
-      const delAmount = expSnap.exists ? (expSnap.data().amount || 0) : 0;
-      const batch = db.batch();
-      batch.delete(expRef);
-      if (delAmount) batch.set(custRef, { schoolId, vaultBalance: firebase.firestore.FieldValue.increment(delAmount) }, { merge: true });
-      await batch.commit();
+      const exp = expSnap.exists ? expSnap.data() : {};
+      const delAmount = exp.amount || 0;
+      if (exp.category === 'refund' && exp.linkedTransactionId) {
+        // حذف استرداد مربوط: المبلغ يرجع للإيصال الأصلي ويتشال من refunds[] — كله مع بعض
+        await db.runTransaction(async (t) => {
+          const txRef = db.collection('transactions').doc(exp.linkedTransactionId);
+          const txSnap = await t.get(txRef);
+          if (txSnap.exists) {
+            const td = txSnap.data();
+            const refunds = Array.isArray(td.refunds) ? td.refunds.slice() : [];
+            let idx = refunds.findIndex(r => Number(r.amount) === Number(delAmount) && r.date === exp.date);
+            if (idx < 0) idx = refunds.findIndex(r => Number(r.amount) === Number(delAmount));
+            if (idx >= 0) refunds.splice(idx, 1);
+            t.update(txRef, { amount: (Number(td.amount) || 0) + delAmount, refunds });
+          }
+          t.delete(expRef);
+          if (delAmount) t.set(custRef, { schoolId, vaultBalance: firebase.firestore.FieldValue.increment(delAmount) }, { merge: true });
+        });
+      } else {
+        const batch = db.batch();
+        batch.delete(expRef);
+        if (delAmount) batch.set(custRef, { schoolId, vaultBalance: firebase.firestore.FieldValue.increment(delAmount) }, { merge: true });
+        await batch.commit();
+      }
       const schoolName = (SESSION.getSchool && SESSION.getSchool()?.name) || '';
       if (typeof notifyAdminActivity === 'function') {
         notifyAdminActivity('حذف مصروف', `تم حذف مصروف رقم ${id}`, {
@@ -2153,6 +2166,10 @@
       await db.runTransaction(async (tx) => {
         const s = await tx.get(expRef);
         const oldAmount = s.exists ? (s.data().amount || 0) : 0;
+        const old = s.exists ? s.data() : {};
+        if (old.linkedTransactionId && (amount !== oldAmount || category !== old.category)) {
+          throw new Error('ده استرداد مربوط بإيصال طالب — المبلغ والفئة ما بيتعدلوش. احذفه (بيرجع المبلغ للإيصال) وسجّله تاني.');
+        }
         tx.update(expRef, {
           recipientName, amount, date, category, notes,
           categoryLabel: finalLabel,
